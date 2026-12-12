@@ -1,0 +1,376 @@
+using CefSharp;
+using CefSharp.Handler;
+using CefSharp.OffScreen;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Buffers;
+using System.Windows;
+using System.Windows.Media.Imaging;
+
+namespace PlayableRecorder;
+
+internal sealed class CefHtmlSurface : IDisposable
+{
+    public const int Width = 1080;
+    public const int Height = 1920;
+    private const int FrameByteCount = Width * Height * 4;
+    private readonly object _frameLock = new();
+    private SharedVideoFrame? _latestFrame;
+    private readonly TaskCompletionSource _browserInitialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _firstFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly ChromiumWebBrowser _browser;
+    private readonly NavigationGuardState _navigationGuard = new();
+    private float _outputVolume = 1f;
+    private bool _isMuted;
+
+    public event Action<SharedVideoFrame>? FramePainted;
+    public event Action<string, string>? NavigationBlocked;
+
+    public CefHtmlSurface()
+    {
+        var settings = new BrowserSettings { WindowlessFrameRate = 60 };
+        _browser = new ChromiumWebBrowser(
+            "about:blank", settings, automaticallyCreateBrowser: false);
+        _browser.LifeSpanHandler = new PopupBlocker(_navigationGuard);
+        _browser.RequestHandler = new MainFrameNavigationBlocker(_navigationGuard);
+        _navigationGuard.Blocked += (kind, url) => NavigationBlocked?.Invoke(kind, url);
+        _browser.JavascriptObjectRepository.Register("playableRecorder", new NavigationToastBridge(_navigationGuard.NotifyBlocked), BindingOptions.DefaultBinder);
+        _browser.Size = new System.Drawing.Size(Width, Height);
+        _browser.DeviceScaleFactor = 1;
+        _browser.BrowserInitialized += (_, _) => _browserInitialized.TrySetResult();
+        _browser.Paint += OnPaint;
+        _browser.CreateBrowser();
+    }
+
+    public async Task InitializeAsync()
+    {
+        await _browserInitialized.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    public Task LoadHtmlAsync(string html)
+    {
+        const string baseUrl = "https://playable-recorder.local/";
+        _navigationGuard.SetDocumentUrl(baseUrl);
+        return NavigateAsync(() => _browser.LoadHtml(html, baseUrl));
+    }
+
+    public Task LoadHtmlAsync(string html, string baseUrl)
+    {
+        _navigationGuard.SetDocumentUrl(baseUrl);
+        return NavigateAsync(() => _browser.LoadHtml(html, baseUrl));
+    }
+
+    public Task LoadFileAsync(string path)
+    {
+        var url = new Uri(path).AbsoluteUri;
+        _navigationGuard.SetDocumentUrl(url);
+        return NavigateAsync(() => _browser.Load(url));
+    }
+
+    public async Task WaitForFrameAsync()
+    {
+        await _firstFrame.Task.WaitAsync(TimeSpan.FromSeconds(15));
+    }
+
+    public bool CopyLatestFrameTo(WriteableBitmap bitmap)
+    {
+        using var frame = GetLatestFrame();
+        if (frame is null) return false;
+        bitmap.WritePixels(new Int32Rect(0, 0, Width, Height), frame.Buffer, Width * 4, 0);
+        return true;
+    }
+
+    public SharedVideoFrame? GetLatestFrame()
+    {
+        lock (_frameLock)
+        {
+            return _latestFrame?.AddReference();
+        }
+    }
+
+    public void SetHidden(bool hidden)
+    {
+        if (_browser.IsBrowserInitialized)
+            _browser.GetBrowser().GetHost().WasHidden(hidden);
+    }
+
+    public void SetOutputVolume(float volume)
+    {
+        _outputVolume = Math.Clamp(volume, 0f, 1f);
+        _ = ApplyOutputVolumeAsync();
+    }
+
+    public void SetMuted(bool muted)
+    {
+        _isMuted = muted;
+        _ = ApplyOutputVolumeAsync();
+    }
+
+    public async Task PausePageAsync()
+    {
+        if (!_browser.IsBrowserInitialized) return;
+        try
+        {
+            await _browser.EvaluateScriptAsync("""
+                (() => {
+                  document.querySelectorAll('audio, video').forEach(media => media.pause());
+                  document.getAnimations().forEach(animation => animation.pause());
+                  window.dispatchEvent(new Event('playablerecorder:pause'));
+                })();
+                """);
+        }
+        catch
+        {
+            // Hiding the CEF browser below also suspends its visual updates.
+        }
+        SetHidden(true);
+    }
+
+    public void Focus(bool focused)
+    {
+        if (_browser.IsBrowserInitialized)
+            _browser.GetBrowser().GetHost().SendFocusEvent(focused);
+    }
+
+    public void SendMouseMove(int x, int y, CefEventFlags modifiers)
+    {
+        if (_browser.IsBrowserInitialized)
+            _browser.GetBrowser().GetHost().SendMouseMoveEvent(x, y, false, modifiers);
+    }
+
+    public void SendMouseLeave()
+    {
+        if (_browser.IsBrowserInitialized)
+            _browser.GetBrowser().GetHost().SendMouseMoveEvent(Width, Height, true, CefEventFlags.None);
+    }
+
+    public void SendMouseButton(int x, int y, MouseButtonType button, bool released, int clickCount, CefEventFlags modifiers)
+    {
+        if (_browser.IsBrowserInitialized)
+            _browser.GetBrowser().GetHost().SendMouseClickEvent(x, y, button, released, clickCount, modifiers);
+    }
+
+    public void SendMouseWheel(int x, int y, int delta, CefEventFlags modifiers)
+    {
+        if (_browser.IsBrowserInitialized)
+            _browser.GetBrowser().GetHost().SendMouseWheelEvent(x, y, 0, delta, modifiers);
+    }
+
+    public void SendKey(int message, int virtualKey, int flags)
+    {
+        if (_browser.IsBrowserInitialized)
+            _browser.GetBrowser().GetHost().SendKeyEvent(message, virtualKey, flags);
+    }
+
+    private async Task NavigateAsync(Action navigate)
+    {
+        await InitializeAsync();
+        SetHidden(false);
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<LoadingStateChangedEventArgs>? handler = null;
+        handler = (_, args) =>
+        {
+            if (!args.IsLoading) loaded.TrySetResult();
+        };
+        _browser.LoadingStateChanged += handler;
+        try
+        {
+            navigate();
+            await loaded.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await WaitForFrameAsync();
+            await ApplyOutputVolumeAsync();
+        }
+        finally
+        {
+            _browser.LoadingStateChanged -= handler;
+        }
+    }
+
+    private async Task ApplyOutputVolumeAsync()
+    {
+        if (!_browser.IsBrowserInitialized) return;
+        var volume = _isMuted ? 0f : _outputVolume;
+        var script = $"window.__PlayableRecorderSetVolume?.({volume.ToString(System.Globalization.CultureInfo.InvariantCulture)});";
+        try { await _browser.EvaluateScriptAsync(script); }
+        catch { }
+    }
+
+    private void OnPaint(object? sender, OnPaintEventArgs args)
+    {
+        if (args.IsPopup || args.Width != Width || args.Height != Height || args.BufferHandle == IntPtr.Zero)
+            return;
+
+        var buffer = ArrayPool<byte>.Shared.Rent(FrameByteCount);
+        Marshal.Copy(args.BufferHandle, buffer, 0, FrameByteCount);
+        var frame = new SharedVideoFrame(buffer, FrameByteCount);
+        SharedVideoFrame? previousFrame;
+        lock (_frameLock)
+        {
+            previousFrame = _latestFrame;
+            _latestFrame = frame.AddReference();
+        }
+        previousFrame?.Dispose();
+        _firstFrame.TrySetResult();
+        try { FramePainted?.Invoke(frame); }
+        finally { frame.Dispose(); }
+    }
+
+    public void Dispose()
+    {
+        _browser.Paint -= OnPaint;
+        _browser.Dispose();
+        lock (_frameLock)
+        {
+            _latestFrame?.Dispose();
+            _latestFrame = null;
+        }
+    }
+
+    private sealed class NavigationToastBridge(Action<string, string> notify)
+    {
+        public void Blocked(string kind, string url) => notify(kind, url);
+    }
+
+    private sealed class NavigationGuardState
+    {
+        private string _documentUrl = "about:blank";
+
+        public event Action<string, string>? Blocked;
+
+        public void SetDocumentUrl(string url) => _documentUrl = url;
+
+        public bool IsCurrentDocument(string url)
+        {
+            if (Uri.TryCreate(_documentUrl, UriKind.Absolute, out var document) &&
+                Uri.TryCreate(url, UriKind.Absolute, out var requested))
+            {
+                return string.Equals(document.GetLeftPart(UriPartial.Path), requested.GetLeftPart(UriPartial.Path), StringComparison.OrdinalIgnoreCase);
+            }
+            return string.Equals(_documentUrl, url, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public void NotifyBlocked(string kind, string? url) => Blocked?.Invoke(kind, url ?? string.Empty);
+    }
+
+    private sealed class PopupBlocker(NavigationGuardState guard) : LifeSpanHandler
+    {
+        protected override bool OnBeforePopup(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame,
+            string targetUrl, string targetFrameName, WindowOpenDisposition targetDisposition, bool userGesture,
+            IPopupFeatures popupFeatures, IWindowInfo windowInfo, IBrowserSettings browserSettings,
+            ref bool noJavascriptAccess, out IWebBrowser newBrowser)
+        {
+            newBrowser = null!;
+            guard.NotifyBlocked("Popup", targetUrl);
+            return true;
+        }
+    }
+
+    private sealed class MainFrameNavigationBlocker(NavigationGuardState guard) : RequestHandler
+    {
+        private const string InterceptorScript = """
+            (() => {
+              if (window.__playableRecorderNavigationGuard) return;
+              window.__playableRecorderNavigationGuard = true;
+              let masterVolume = 1;
+              const audioGains = [];
+              const nativeConnect = AudioNode.prototype.connect;
+              AudioNode.prototype.connect = function(destination, ...args) {
+                if (destination === this.context.destination && this.context instanceof AudioContext) {
+                  let entry = audioGains.find(item => item.context === this.context);
+                  if (!entry) {
+                    const gain = this.context.createGain();
+                    nativeConnect.call(gain, destination);
+                    gain.gain.value = masterVolume;
+                    entry = { context: this.context, gain };
+                    audioGains.push(entry);
+                  }
+                  return nativeConnect.call(this, entry.gain, ...args);
+                }
+                return nativeConnect.call(this, destination, ...args);
+              };
+              const volumeDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
+              Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
+                configurable: volumeDescriptor.configurable,
+                enumerable: volumeDescriptor.enumerable,
+                get() { return volumeDescriptor.get.call(this); },
+                set(value) {
+                  this.__playableRecorderBaseVolume = Math.max(0, Math.min(1, Number(value)));
+                  volumeDescriptor.set.call(this, this.__playableRecorderBaseVolume * masterVolume);
+                }
+              });
+              window.__PlayableRecorderSetVolume = value => {
+                masterVolume = Math.max(0, Math.min(1, Number(value)));
+                for (const media of document.querySelectorAll('audio, video')) {
+                  const base = media.__playableRecorderBaseVolume ?? volumeDescriptor.get.call(media);
+                  media.__playableRecorderBaseVolume = base;
+                  volumeDescriptor.set.call(media, base * masterVolume);
+                }
+                for (const entry of audioGains) {
+                  if (entry.context.state !== 'closed')
+                    entry.gain.gain.setTargetAtTime(masterVolume, entry.context.currentTime, 0.015);
+                }
+              };
+              const notify = (kind, url) => {
+                try {
+                  if (window.CefSharp && CefSharp.BindObjectAsync) {
+                    CefSharp.BindObjectAsync('playableRecorder').then(() => {
+                      if (window.playableRecorder) window.playableRecorder.blocked(kind, String(url || ''));
+                    });
+                  }
+                } catch (_) {}
+              };
+              const originalOpen = window.open;
+              window.open = function(url) { notify('Popup', url); return null; };
+              window.open.__playableRecorderOriginal = originalOpen;
+
+              const wrapMraid = value => {
+                if (!value || (typeof value !== 'object' && typeof value !== 'function')) return value;
+                return new Proxy(value, {
+                  get(target, property, receiver) {
+                    if (property === 'open') return url => { notify('MRAID CTA', url); };
+                    return Reflect.get(target, property, receiver);
+                  },
+                  set(target, property, next, receiver) {
+                    if (property === 'open') return Reflect.set(target, property, next, receiver);
+                    return Reflect.set(target, property, next, receiver);
+                  }
+                });
+              };
+              let mraidValue = wrapMraid(window.mraid);
+              try {
+                Object.defineProperty(window, 'mraid', {
+                  configurable: true,
+                  get: () => mraidValue,
+                  set: value => { mraidValue = wrapMraid(value); }
+                });
+              } catch (_) {}
+
+              document.addEventListener('click', event => {
+                let node = event.target;
+                while (node && node !== document && !(node instanceof HTMLAnchorElement)) node = node.parentElement;
+                if (!(node instanceof HTMLAnchorElement)) return;
+                const rawUrl = node.getAttribute('href') || '';
+                const url = node.href || rawUrl;
+                if (!rawUrl || rawUrl.startsWith('#') || /^javascript:/i.test(rawUrl)) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                notify('Link', url);
+              }, true);
+            })();
+            """;
+
+        protected override bool OnBeforeBrowse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame,
+            IRequest request, bool userGesture, bool isRedirect)
+        {
+            if (!frame.IsMain || guard.IsCurrentDocument(request.Url)) return false;
+            guard.NotifyBlocked(isRedirect ? "Redirect" : "Navigation", request.Url);
+            return true;
+        }
+
+        protected override void OnDocumentAvailableInMainFrame(IWebBrowser chromiumWebBrowser, IBrowser browser)
+        {
+            browser.MainFrame.ExecuteJavaScriptAsync(InterceptorScript);
+        }
+    }
+}

@@ -1,0 +1,152 @@
+<Window x:Class="PlayableRecorder.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Playable Recorder Studio" Height="860" Width="1360" MinHeight="700" MinWidth="1080"
+        Background="{StaticResource AppBackgroundBrush}" Foreground="#FFF2F3F7"
+        FontFamily="Segoe UI" WindowStartupLocation="CenterScreen">
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="*" />
+      <RowDefinition Height="40" />
+    </Grid.RowDefinitions>
+
+    <Grid Grid.Row="0" Margin="14,14,14,12">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="270" />
+        <ColumnDefinition Width="14" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="14" />
+        <ColumnDefinition Width="278" />
+      </Grid.ColumnDefinitions>
+
+      <Border Grid.Column="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource StrokeBrush}"
+              BorderThickness="1" CornerRadius="11" Padding="14">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <TextBlock Text="Playable Recorder Studio" FontSize="16" FontWeight="SemiBold" Margin="1,1,0,14" />
+          <TextBlock Grid.Row="1" Text="HTML QUEUE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="1,0,0,7" />
+          <TextBlock x:Name="ChecklistProgressLabel" Grid.Row="2" Text="No HTMLs added" FontSize="12" Foreground="#FFD9DBE3" Margin="1,0,0,7" />
+          <ListBox x:Name="ChecklistList" Grid.Row="3" SelectionChanged="ChecklistList_SelectionChanged"
+                   Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontSize="12" />
+                    <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextMutedBrush}" FontSize="10" Margin="0,3,0,0" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Content="Start" Tag="{Binding}" Click="StartTask_Click" IsEnabled="{Binding CanStartTask}" Padding="4,3" Margin="3,0,0,0" FontSize="9" ToolTip="Start task timing" />
+                  <Button Grid.Column="2" Content="End" Tag="{Binding}" Click="EndTask_Click" IsEnabled="{Binding CanEndTask}" Padding="4,3" Margin="3,0,0,0" FontSize="9" ToolTip="End task timing" />
+                  <Button Grid.Column="3" Content="&#x00D7;" Tag="{Binding}" Click="RemoveHtml_Click" Padding="5,3" Margin="3,0,0,0" FontSize="12" ToolTip="Remove from checklist" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Button x:Name="CopyTimestampsButton" Grid.Row="4" Content="Copy timestamps" Click="CopyTimestamps_Click" IsEnabled="False" Margin="0,10,0,0" Padding="8,7" FontSize="11" />
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource StrokeBrush}"
+              BorderThickness="1" CornerRadius="11" Padding="12">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <DockPanel Margin="2,0,2,8">
+            <TextBlock Text="LIVE PREVIEW" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="NATIVE 9:16" FontSize="9" FontWeight="Bold" Foreground="#FFA999FF" VerticalAlignment="Center" HorizontalAlignment="Right" />
+          </DockPanel>
+          <Viewbox Grid.Row="1" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Border x:Name="PreviewFrame" Width="382" Height="680" Background="#FF08090C" BorderBrush="#FF303544" BorderThickness="1" CornerRadius="9" ClipToBounds="True">
+              <Image x:Name="BrowserPreview" Stretch="Uniform" Focusable="True" SnapsToDevicePixels="True"
+                     MouseMove="BrowserPreview_MouseMove" MouseLeave="BrowserPreview_MouseLeave" MouseDown="BrowserPreview_MouseDown" MouseUp="BrowserPreview_MouseUp"
+                     MouseWheel="BrowserPreview_MouseWheel" PreviewKeyDown="BrowserPreview_PreviewKeyDown" PreviewKeyUp="BrowserPreview_PreviewKeyUp" TextInput="BrowserPreview_TextInput" />
+            </Border>
+          </Viewbox>
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="4" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource StrokeBrush}"
+              BorderThickness="1" CornerRadius="11" Padding="16">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,22">
+              <Button x:Name="OpenButton" Content="Add HTMLs" Click="OpenHtml_Click" Margin="0,0,8,0" />
+              <Button x:Name="RecordButton" Content="Record" Click="Record_Click" Style="{StaticResource PrimaryButtonStyle}" Padding="15,8" />
+            </StackPanel>
+            <TextBlock Text="RECORDING DETAILS" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,12" />
+            <TextBlock Text="Game name" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5" />
+            <TextBox x:Name="GameNameBox" Height="34" Padding="9,6" Background="#FF11141C" Foreground="#FFF2F3F7" BorderBrush="#FF343947" BorderThickness="1" FontSize="12" Margin="0,0,0,13" />
+            <TextBlock Text="Iteration number" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5" />
+            <TextBox x:Name="IterationBox" Text="01" Height="34" Padding="9,6" Background="#FF11141C" Foreground="#FFF2F3F7" BorderBrush="#FF343947" BorderThickness="1" FontSize="12" Margin="0,0,0,13" />
+            <TextBlock Text="Date" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5" />
+            <DatePicker x:Name="RecordingDatePicker" SelectedDateFormat="Short" Height="34" Margin="0,0,0,13" PreviewMouseLeftButtonDown="RecordingDatePicker_PreviewMouseLeftButtonDown" />
+            <TextBlock Text="Outcome" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5" />
+            <ComboBox x:Name="OutcomeBox" SelectedIndex="0" Height="34" Margin="0,0,0,18">
+              <ComboBoxItem Content="Win" Tag="01"/><ComboBoxItem Content="Lose" Tag="02"/>
+            </ComboBox>
+            <Border Height="1" Background="{StaticResource StrokeBrush}" Margin="0,0,0,14" />
+            <TextBlock Text="Playback" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,10" />
+            <DockPanel Margin="0,0,0,12">
+              <TextBlock Text="Frame rate" Foreground="{StaticResource TextMutedBrush}" FontSize="11" VerticalAlignment="Center" />
+              <ComboBox x:Name="FrameRateBox" SelectedIndex="1" Width="88" Height="30" HorizontalAlignment="Right"><ComboBoxItem Content="30 fps"/><ComboBoxItem Content="60 fps"/></ComboBox>
+            </DockPanel>
+            <Button x:Name="RefreshHtmlButton" Content="Refresh HTML" Click="RefreshHtml_Click" Padding="10,7" FontSize="11" Margin="0,0,0,12" />
+            <DockPanel>
+              <Button x:Name="MuteButton" Content="Mute" Click="ToggleMute_Click" Padding="9,5" FontSize="11" Margin="0,0,8,0" />
+              <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="100" Width="92" Height="24" Style="{StaticResource VolumeSliderStyle}" VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged" ToolTip="Preview and recording audio volume" />
+              <TextBlock x:Name="VolumeLabel" Text="100%" Foreground="{StaticResource TextMutedBrush}" FontSize="10" Width="34" TextAlignment="Right" VerticalAlignment="Center" Margin="5,0,0,0" />
+            </DockPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+
+    <Border Grid.Row="1" Background="#FF10131A" BorderBrush="{StaticResource StrokeBrush}" BorderThickness="0,1,0,0">
+      <DockPanel Margin="20,0">
+        <Ellipse Width="6" Height="6" Fill="#FF7B80A0" VerticalAlignment="Center" Margin="0,0,8,0" />
+        <TextBlock x:Name="FooterLabel" Text="Ready" Foreground="{StaticResource TextMutedBrush}" FontSize="10" VerticalAlignment="Center" />
+        <TextBlock Text="PLAYABLE RECORDER" DockPanel.Dock="Right" Foreground="#FF62697A" FontSize="9" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right" />
+      </DockPanel>
+    </Border>
+    <Border x:Name="BlockedToast" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+            Margin="0,0,22,52" Padding="15,10" CornerRadius="8" Background="#FF29252F"
+            BorderBrush="#FF8B6BFF" BorderThickness="1" Visibility="Collapsed" IsHitTestVisible="False">
+      <TextBlock x:Name="BlockedToastText" Foreground="White" FontWeight="SemiBold" FontSize="12" />
+    </Border>
+
+    <Grid x:Name="BusyOverlay" Grid.RowSpan="2" Panel.ZIndex="30" Background="#B90A0C12"
+          Visibility="Collapsed">
+      <Grid.Triggers>
+        <EventTrigger RoutedEvent="FrameworkElement.Loaded">
+          <BeginStoryboard>
+            <Storyboard RepeatBehavior="Forever">
+              <DoubleAnimation Storyboard.TargetName="BusyRotation" Storyboard.TargetProperty="Angle"
+                               From="0" To="360" Duration="0:0:0.85" />
+            </Storyboard>
+          </BeginStoryboard>
+        </EventTrigger>
+      </Grid.Triggers>
+      <Border HorizontalAlignment="Center" VerticalAlignment="Center" Background="#FF171A23"
+              BorderBrush="#FF303646" BorderThickness="1" CornerRadius="12" Padding="20,16"
+              MinWidth="250">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Grid Width="28" Height="28" Margin="0,0,13,0">
+            <Ellipse Stroke="#FF353A49" StrokeThickness="3" />
+            <Ellipse Stroke="{StaticResource AccentBrush}" StrokeThickness="3" StrokeDashArray="1,3"
+                     StrokeDashCap="Round">
+              <Ellipse.RenderTransform>
+                <RotateTransform x:Name="BusyRotation" CenterX="14" CenterY="14" />
+              </Ellipse.RenderTransform>
+            </Ellipse>
+          </Grid>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="WORKING" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />
+            <TextBlock x:Name="BusyText" Text="Please wait..." FontSize="13" FontWeight="SemiBold"
+                       Foreground="#FFF1F2F6" Margin="0,3,0,0" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>
+

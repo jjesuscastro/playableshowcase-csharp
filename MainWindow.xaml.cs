@@ -1,0 +1,565 @@
+using Microsoft.Win32;
+using CefSharp;
+using CefSharp.OffScreen;
+using System.IO;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace PlayableRecorder;
+
+public partial class MainWindow : Window
+{
+    private string? _sourcePath;
+    private Mp4Recorder? _recorder;
+    private CefHtmlSurface? _surface;
+    private readonly WriteableBitmap _previewBitmap = new(CefHtmlSurface.Width, CefHtmlSurface.Height, 96, 96, PixelFormats.Bgra32, null);
+    private DispatcherTimer? _previewTimer;
+    private DispatcherTimer? _blockedToastTimer;
+    private bool _cefStarted;
+    private bool _isMuted;
+    private DateTime _recordingStartedAt;
+    private readonly PlayableHtmlPreparer _htmlPreparer = new();
+    private readonly ObservableCollection<HtmlChecklistItem> _checklist = [];
+    private HtmlChecklistItem? _recordingChecklistItem;
+    private bool _loadingChecklistItem;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        RecordingDatePicker.SelectedDate = DateTime.Today;
+        var checklistView = new ListCollectionView(_checklist)
+        {
+            Culture = System.Globalization.CultureInfo.CurrentCulture
+        };
+        checklistView.SortDescriptions.Add(new SortDescription(nameof(HtmlChecklistItem.DisplayName), ListSortDirection.Ascending));
+        ChecklistList.ItemsSource = checklistView;
+        Loaded += async (_, _) => await InitializeSurfaceAsync();
+        Closed += (_, _) =>
+        {
+            _previewTimer?.Stop();
+            _blockedToastTimer?.Stop();
+            _surface?.Dispose();
+            if (_cefStarted) Cef.Shutdown();
+        };
+    }
+
+    private async Task InitializeSurfaceAsync()
+    {
+        SetBusy("Starting browser engine...");
+        try
+        {
+            var cachePath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PlayableRecorder", "CefCache");
+            Directory.CreateDirectory(cachePath);
+            var cefSettings = new CefSettings { CachePath = cachePath };
+            cefSettings.CefCommandLineArgs["disable-gpu-compositing"] = "1";
+            // Playables commonly start their looping BGM during page initialization,
+            // before the first user interaction. Without this Chromium blocks that
+            // autoplay while later interaction-triggered SFX still work.
+            cefSettings.CefCommandLineArgs["autoplay-policy"] = "no-user-gesture-required";
+            cefSettings.EnableAudio();
+            if (!Cef.Initialize(cefSettings))
+                throw new InvalidOperationException("The Chromium runtime could not be initialized.");
+            _cefStarted = true;
+
+            _surface = new CefHtmlSurface();
+            _surface.FramePainted += Surface_FramePainted;
+            _surface.NavigationBlocked += ShowBlockedToast;
+            _surface.SetOutputVolume((float)(VolumeSlider.Value / 100d));
+            _surface.SetMuted(_isMuted);
+            BrowserPreview.Source = _previewBitmap;
+            _previewTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(1000d / 30), DispatcherPriority.Render,
+                (_, _) => _surface?.CopyLatestFrameTo(_previewBitmap), Dispatcher);
+
+            await _surface.InitializeAsync();
+            await _surface.LoadHtmlAsync(DemoHtml);
+            var initialHtml = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(File.Exists);
+            if (initialHtml is not null)
+            {
+                var item = new HtmlChecklistItem(Path.GetFullPath(initialHtml));
+                _checklist.Add(item);
+                UpdateChecklistProgress();
+                _loadingChecklistItem = true;
+                ChecklistList.SelectedItem = item;
+                _loadingChecklistItem = false;
+                await LoadChecklistItemAsync(item);
+            }
+            FooterLabel.Text = "Ready";
+            SetBusy(null);
+        }
+        catch (Exception ex)
+        {
+            SetBusy(null);
+            FooterLabel.Text = ex.Message;
+            MessageBox.Show(this, ex.Message, "Unable to initialize Chromium", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void Surface_FramePainted(SharedVideoFrame frame)
+    {
+        _recorder?.SubmitFrame(frame.AddReference());
+    }
+
+    private void SetBusy(string? message)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetBusy(message));
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            BusyOverlay.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        BusyText.Text = message;
+        BusyOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void ShowBlockedToast(string kind, string url)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            var destination = string.Empty;
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                destination = uri.IsAbsoluteUri && !string.IsNullOrWhiteSpace(uri.Host) ? uri.Host : uri.Scheme;
+            else if (!string.IsNullOrWhiteSpace(url))
+                destination = url;
+            if (destination.Length > 40) destination = destination[..37] + "Ã¢â‚¬Â¦";
+
+            BlockedToastText.Text = string.IsNullOrEmpty(destination)
+                ? $"{kind} blocked"
+                : $"{kind} blocked Ã‚Â· {destination}";
+            BlockedToast.Visibility = Visibility.Visible;
+            _blockedToastTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            _blockedToastTimer.Stop();
+            _blockedToastTimer.Tick -= BlockedToastTimer_Tick;
+            _blockedToastTimer.Tick += BlockedToastTimer_Tick;
+            _blockedToastTimer.Start();
+        });
+    }
+
+    private void BlockedToastTimer_Tick(object? sender, EventArgs e)
+    {
+        _blockedToastTimer?.Stop();
+        BlockedToast.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task RefreshHtmlForRecordingAsync()
+    {
+        if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
+        if (_sourcePath is null) await _surface.LoadHtmlAsync(DemoHtml);
+        else
+        {
+            var html = await _htmlPreparer.PrepareAsync(_sourcePath);
+            await _surface.LoadHtmlAsync(html, new Uri(Path.GetFullPath(_sourcePath)).AbsoluteUri);
+        }
+    }
+
+    private void ResumePlayable() => _surface?.SetHidden(false);
+
+    private void OpenHtml_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null) return;
+        var dialog = new OpenFileDialog { Title = "Add HTML experiences to checklist", Filter = "HTML files (*.html;*.htm)|*.html;*.htm|All files (*.*)|*.*", CheckFileExists = true, Multiselect = true };
+        if (dialog.ShowDialog(this) != true) return;
+        var paths = _checklist.Select(item => item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var added = dialog.FileNames.Select(Path.GetFullPath).Where(paths.Add).Select(path => new HtmlChecklistItem(path)).ToArray();
+        foreach (var item in added) _checklist.Add(item);
+        UpdateChecklistProgress();
+        if (ChecklistList.SelectedItem is null && _checklist.Count > 0)
+        {
+            ChecklistList.SelectedItem = ChecklistList.Items[0];
+        }
+    }
+
+    private async void ChecklistList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingChecklistItem) return;
+        if (_recorder is not null)
+        {
+            _loadingChecklistItem = true;
+            ChecklistList.SelectedItem = _recordingChecklistItem;
+            _loadingChecklistItem = false;
+            return;
+        }
+        if (ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
+        await LoadChecklistItemAsync(item);
+    }
+
+    private void StartTask_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is HtmlChecklistItem item)
+            item.StartTask(DateTime.Now);
+        UpdateTaskStartAvailability();
+    }
+
+    private void EndTask_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is HtmlChecklistItem item)
+            item.EndTask(DateTime.Now);
+        UpdateTaskStartAvailability();
+    }
+
+    private void UpdateTaskStartAvailability()
+    {
+        var activeTask = _checklist.FirstOrDefault(item => item.TaskStartedAt.HasValue && !item.TaskEndedAt.HasValue);
+        foreach (var item in _checklist)
+            item.CanStartAnotherTask = activeTask is null || ReferenceEquals(item, activeTask);
+    }
+
+    private void CopyTimestamps_Click(object sender, RoutedEventArgs e)
+    {
+        var rows = ChecklistList.Items.Cast<HtmlChecklistItem>()
+            .Select(item => $"{FormatTaskTimestamp(item.TaskStartedAt)}\t{FormatTaskTimestamp(item.TaskEndedAt)}")
+            .ToArray();
+        if (rows.Length == 0) return;
+        Clipboard.SetText(string.Join(Environment.NewLine, rows));
+        FooterLabel.Text = "Timestamps copied";
+    }
+
+    private static string FormatTaskTimestamp(DateTime? timestamp) =>
+        timestamp?.ToString("h:mm:ss tt", System.Globalization.CultureInfo.CurrentCulture) ?? string.Empty;
+
+    private async Task LoadChecklistItemAsync(HtmlChecklistItem item)
+    {
+        try
+        {
+            if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
+            _loadingChecklistItem = true;
+            OpenButton.IsEnabled = false;
+            RecordButton.IsEnabled = false;
+            SetBusy("Preparing HTML...");
+            var html = await _htmlPreparer.PrepareAsync(item.Path, () =>
+            {
+                SetBusy("Converting embedded media...");
+                FooterLabel.Text = "Converting embedded media for Chromium playbackÃ¢â‚¬Â¦";
+            });
+            ResumePlayable();
+            SetBusy("Loading preview...");
+            await _surface.LoadHtmlAsync(html, new Uri(Path.GetFullPath(item.Path)).AbsoluteUri);
+            _sourcePath = item.Path;
+            FooterLabel.Text = $"Loaded Ã‚Â· {_sourcePath}";
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Unable to open HTML", MessageBoxButton.OK, MessageBoxImage.Error); }
+        finally
+        {
+            SetBusy(null);
+            _loadingChecklistItem = false;
+            OpenButton.IsEnabled = true;
+            RecordButton.IsEnabled = true;
+        }
+    }
+
+    private async void RefreshHtml_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null || _surface is null || _loadingChecklistItem) return;
+        OpenButton.IsEnabled = false;
+        RefreshHtmlButton.IsEnabled = false;
+        RecordButton.IsEnabled = false;
+        try
+        {
+            SetBusy("Refreshing HTML...");
+            ResumePlayable();
+            await RefreshHtmlForRecordingAsync();
+            FooterLabel.Text = _sourcePath is null ? "Ready" : $"Loaded: {_sourcePath}";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Unable to refresh HTML", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            SetBusy(null);
+            OpenButton.IsEnabled = true;
+            RefreshHtmlButton.IsEnabled = true;
+            RecordButton.IsEnabled = true;
+        }
+    }
+
+    private void RecordingDatePicker_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is DatePicker datePicker && e.OriginalSource is DependencyObject source &&
+            FindVisualParent<DatePickerTextBox>(source) is not null)
+        {
+            datePicker.IsDropDownOpen = true;
+        }
+    }
+
+    private static T? FindVisualParent<T>(DependencyObject child) where T : DependencyObject
+    {
+        for (var current = child; current is not null; current = VisualTreeHelper.GetParent(current))
+            if (current is T match) return match;
+        return null;
+    }
+    private void ToggleMute_Click(object sender, RoutedEventArgs e)
+    {
+        _isMuted = !_isMuted;
+        _surface?.SetMuted(_isMuted);
+        MuteButton.Content = _isMuted ? "Unmute" : "Mute";
+        MuteButton.Background = _isMuted
+            ? (System.Windows.Media.Brush)FindResource("AccentBrush")
+            : (System.Windows.Media.Brush)FindResource("PanelRaisedBrush");
+    }
+
+    private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        _surface?.SetOutputVolume((float)(e.NewValue / 100d));
+        if (VolumeLabel is not null) VolumeLabel.Text = $"{Math.Round(e.NewValue)}%";
+    }
+
+    private async void RemoveHtml_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null || (sender as FrameworkElement)?.Tag is not HtmlChecklistItem item) return;
+        var wasSelected = ReferenceEquals(ChecklistList.SelectedItem, item);
+        _checklist.Remove(item);
+        UpdateChecklistProgress();
+        if (!wasSelected) return;
+        _loadingChecklistItem = true;
+        ChecklistList.SelectedItem = ChecklistList.Items.Cast<HtmlChecklistItem>().FirstOrDefault();
+        _loadingChecklistItem = false;
+        if (ChecklistList.SelectedItem is HtmlChecklistItem next) await LoadChecklistItemAsync(next);
+        else
+        {
+            _sourcePath = null;
+            if (_surface is not null) { ResumePlayable(); await _surface.LoadHtmlAsync(DemoHtml); }
+            FooterLabel.Text = "Ready";
+        }
+    }
+
+    private void UpdateChecklistProgress()
+    {
+        UpdateTaskStartAvailability();
+        ChecklistProgressLabel.Text = _checklist.Count == 0
+            ? "No HTMLs added"
+            : $"{_checklist.Count(item => item.IsCompleted)} / {_checklist.Count} recorded";
+        CopyTimestampsButton.IsEnabled = _checklist.Count > 0;
+    }
+    private async void Record_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is null)
+        {
+            try
+            {
+                if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
+                ResumePlayable();
+                SetBusy("Refreshing playable...");
+                await RefreshHtmlForRecordingAsync();
+                SetBusy("Waiting for first frame...");
+                await _surface.WaitForFrameAsync();
+                var fps = FrameRateBox.SelectedIndex == 0 ? 30 : 60;
+                _recordingStartedAt = DateTime.Now;
+                _recordingChecklistItem = ChecklistList.SelectedItem as HtmlChecklistItem;
+                OpenButton.IsEnabled = false;
+                RefreshHtmlButton.IsEnabled = false;
+                using var firstFrame = _surface.GetLatestFrame()
+                    ?? throw new InvalidOperationException("The HTML surface has not rendered its first frame yet.");
+                SetBusy("Starting recording...");
+                _recorder = await Mp4Recorder.CreateAsync((uint)Environment.ProcessId, fps, firstFrame);
+                RecordButton.Content = "Ã¢â€“Â   Stop";
+                RecordButton.Background = System.Windows.Media.Brushes.DarkRed;
+                FooterLabel.Text = $"Recording Ã‚Â· {fps} fps Ã‚Â· native 1080 Ãƒâ€” 1920";
+                SetBusy(null);
+            }
+            catch (Exception ex)
+            {
+                SetBusy(null);
+                _recorder?.Dispose();
+                _recorder = null;
+                _recordingChecklistItem = null;
+                OpenButton.IsEnabled = true;
+                RefreshHtmlButton.IsEnabled = true;
+                MessageBox.Show(this, ex.Message, "Unable to start recording", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            return;
+        }
+
+        RecordButton.IsEnabled = false;
+        try
+        {
+            SetBusy("Finalizing MP4...");
+            if (_surface is not null) await _surface.PausePageAsync();
+            FooterLabel.Text = "Recording finished Ã‚Â· preparing MP4";
+            var completedFile = await _recorder.StopAsync();
+            var videosFolder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+                "PlayableRecorder");
+            Directory.CreateDirectory(videosFolder);
+            var fileName = BuildRecordingFileName();
+            var dialog = new SaveFileDialog
+            {
+                Title = "Save completed recording",
+                Filter = "MP4 video (*.mp4)|*.mp4",
+                DefaultExt = ".mp4",
+                AddExtension = true,
+                OverwritePrompt = true,
+                InitialDirectory = videosFolder,
+                FileName = fileName
+            };
+            SetBusy(null);
+            var destination = dialog.ShowDialog(this) == true
+                ? dialog.FileName
+                : GetAvailablePath(videosFolder, fileName);
+            SetBusy("Saving MP4...");
+            await Dispatcher.Yield(DispatcherPriority.Render);
+            if (string.Equals(Path.GetPathRoot(completedFile), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase))
+                File.Move(completedFile, destination, overwrite: true);
+            else
+            {
+                File.Copy(completedFile, destination, overwrite: true);
+                File.Delete(completedFile);
+            }
+            _recorder.CleanupTemporaryFiles();
+            if (_recordingChecklistItem is not null) { _recordingChecklistItem.IsCompleted = true; UpdateChecklistProgress(); }
+            FooterLabel.Text = $"Saved Ã‚Â· {destination}";
+        }
+        catch (Exception ex)
+        {
+            FooterLabel.Text = "Recording failed";
+            MessageBox.Show(this, ex.Message, "Unable to finish recording", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            SetBusy(null);
+            _recorder?.Dispose();
+            _recorder = null;
+            _recordingChecklistItem = null;
+            OpenButton.IsEnabled = true;
+            RefreshHtmlButton.IsEnabled = true;
+            RecordButton.Content = "Ã¢â€”Â  Record";
+            RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
+            RecordButton.IsEnabled = true;
+        }
+    }
+
+    private void BrowserPreview_MouseMove(object sender, MouseEventArgs e)
+    {
+        var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
+        _surface?.SendMouseMove(x, y, GetModifiers());
+    }
+
+    private void BrowserPreview_MouseLeave(object sender, MouseEventArgs e) => _surface?.SendMouseLeave();
+
+    private void BrowserPreview_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        BrowserPreview.Focus();
+        _surface?.Focus(true);
+        var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
+        _surface?.SendMouseButton(x, y, ToCefButton(e.ChangedButton), released: false, clickCount: 1, GetModifiers());
+        e.Handled = true;
+    }
+
+    private void BrowserPreview_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
+        _surface?.SendMouseButton(x, y, ToCefButton(e.ChangedButton), released: true, clickCount: 1, GetModifiers());
+        e.Handled = true;
+    }
+
+    private void BrowserPreview_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
+        _surface?.SendMouseWheel(x, y, e.Delta, GetModifiers());
+        e.Handled = true;
+    }
+
+    private void BrowserPreview_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        _surface?.SendKey(0x0100, KeyInterop.VirtualKeyFromKey(key), 1);
+        e.Handled = true;
+    }
+
+    private void BrowserPreview_PreviewKeyUp(object sender, KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        _surface?.SendKey(0x0101, KeyInterop.VirtualKeyFromKey(key), unchecked((int)0xC0000001));
+        e.Handled = true;
+    }
+
+    private void BrowserPreview_TextInput(object sender, TextCompositionEventArgs e)
+    {
+        foreach (var character in e.Text)
+            _surface?.SendKey(0x0102, character, 0);
+        e.Handled = true;
+    }
+
+    private (int X, int Y) GetBrowserPoint(Point point)
+    {
+        var width = Math.Max(1, BrowserPreview.ActualWidth);
+        var height = Math.Max(1, BrowserPreview.ActualHeight);
+        return (
+            Math.Clamp((int)(point.X / width * CefHtmlSurface.Width), 0, CefHtmlSurface.Width - 1),
+            Math.Clamp((int)(point.Y / height * CefHtmlSurface.Height), 0, CefHtmlSurface.Height - 1));
+    }
+
+    private static CefEventFlags GetModifiers()
+    {
+        var modifiers = Keyboard.Modifiers;
+        var flags = CefEventFlags.None;
+        if ((modifiers & ModifierKeys.Shift) != 0) flags |= CefEventFlags.ShiftDown;
+        if ((modifiers & ModifierKeys.Control) != 0) flags |= CefEventFlags.ControlDown;
+        if ((modifiers & ModifierKeys.Alt) != 0) flags |= CefEventFlags.AltDown;
+        return flags;
+    }
+
+    private static MouseButtonType ToCefButton(MouseButton button) => button switch
+    {
+        MouseButton.Left => MouseButtonType.Left,
+        MouseButton.Right => MouseButtonType.Right,
+        MouseButton.Middle => MouseButtonType.Middle,
+        _ => MouseButtonType.Left
+    };
+
+    private string BuildRecordingFileName()
+    {
+        var gameName = new string(GameNameBox.Text
+            .Where(char.IsLetterOrDigit)
+            .Select(char.ToLowerInvariant)
+            .ToArray());
+        if (string.IsNullOrWhiteSpace(gameName)) gameName = "game";
+
+        var iterationDigits = new string(IterationBox.Text.Where(char.IsDigit).ToArray());
+        var iteration = int.TryParse(iterationDigits, out var parsedIteration) ? parsedIteration : 1;
+        var iterationText = iteration.ToString("D2", System.Globalization.CultureInfo.InvariantCulture);
+        var recordingDate = RecordingDatePicker.SelectedDate ?? DateTime.Today;
+        var outcomeCode = (OutcomeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "01";
+        return $"{gameName}_{iterationText}_{recordingDate:MMddyyyy}_{outcomeCode}.mp4";
+    }
+    private static string GetAvailablePath(string folder, string fileName)
+    {
+        var candidate = Path.Combine(folder, fileName);
+        if (!File.Exists(candidate)) return candidate;
+        var name = Path.GetFileNameWithoutExtension(fileName);
+        var extension = Path.GetExtension(fileName);
+        for (var suffix = 2; ; suffix++)
+        {
+            candidate = Path.Combine(folder, $"{name}-{suffix}{extension}");
+            if (!File.Exists(candidate)) return candidate;
+        }
+    }
+
+    private const string DemoHtml = """
+        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 30% 20%,#5939b9,#17131f 60%);font:16px system-ui;color:white}.card{text-align:center;padding:32px}button{border:0;border-radius:999px;background:#fff;color:#35246f;padding:14px 24px;margin:6px;font-weight:700;font-size:16px}small{display:block;color:#c9bdf5;margin-top:20px}</style>
+        <script>function playTestTone(){const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();g.gain.value=.12;o.frequency.value=440;o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+2.5);setTimeout(()=>c.close(),2800)}</script></head>
+        <body><div class="card"><h1>Make it move.</h1><button onclick="this.textContent='Nice!'">Try an interaction</button><button onclick="playTestTone()">Play 2.5s sound</button><small>Portrait HTML preview Ã‚Â· 9:16</small></div></body></html>
+        """;
+}
+
+
+
+
+
+

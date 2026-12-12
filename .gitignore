@@ -1,0 +1,18 @@
+﻿# Build and publish output
+/build/
+/dist/
+/bin/
+/obj/
+/artifacts/
+
+# Visual Studio and IDE user state
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Temporary files and logs
+*.tmp
+*.log

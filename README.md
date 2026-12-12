@@ -1,0 +1,40 @@
+# Playable Recorder
+
+Standalone Windows app for previewing interactive HTML in a portrait canvas and saving a recording as MP4.
+
+## Current features
+
+- Loads a built-in interactive sample or a local `.html`/`.htm` file in Chromium.
+- Adds multiple HTML files to a session checklist, lets you switch between them, and marks each take complete after its MP4 is saved.
+- Renders the page once at 1080 × 1920, scales that same surface into the interactive preview, and records the native-size frames.
+- Captures only the Chromium process tree's audio through WASAPI process loopback.
+- Converts embedded H.264 video and AAC audio to Chromium-supported WebM for playback; the source HTML remains unchanged and the prepared copy is cached locally.
+- Refreshes the HTML experience before each take.
+- Blocks popup windows, CTA links, and top-level redirects; a brief toast shows when a launch attempt is blocked.
+- Writes H.264/AAC MP4 at 1080 × 1920 and 30 or 60 fps, defaulting to 60 fps.
+- Aligns the audio and video tracks to the same start/stop clock and preserves the full take duration.
+- Bundles the Chromium Embedded Framework and FFmpeg's LGPL Windows x64 build; MP4 output uses the Media Foundation H.264 encoder.
+
+## Run from source
+
+Requirements: Windows 10 version 2004 or later and the .NET 10 SDK. The portable build includes Chromium and does not require the WebView2 Runtime.
+
+```powershell
+dotnet run
+```
+
+Choose **Add HTMLs** to add one or more files to the checklist, then select an item to load it in the preview. Choose **Record** to refresh the page and start a take, interact with the preview, then choose **Stop**. After the MP4 is finalized, choose where to save it. If that dialog is canceled, the recording is kept in your Videos folder under `PlayableRecorder`.
+
+## Build a portable folder
+
+```powershell
+.\publish.ps1
+```
+
+The portable folder keeps runtime files together in `dist/PlayableRecorder-portable/app` and includes a **Start PlayableRecorder** shortcut at its root. Copy the complete folder when moving it to another PC. To also create a ZIP, run `./publish.ps1 -CreateArchive`.
+
+The built-in demo's **Play 2.5s sound** button provides a quick audio synchronization check. The preview is a downscaled view of the same 1080 × 1920 browser render used for recording.
+
+Intermediate and compiled build files are kept under `build/`.
+
+Local HTML is opened as a file URL. Files that reference neighboring assets work through their relative paths. Only audio rendered by the Chromium process tree is recorded; sounds from other apps are excluded.

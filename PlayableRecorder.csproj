@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="3.3.0" />
+    <PackageReference Include="CefSharp.OffScreen.NETCore" Version="156.0.150" />
+    <PackageReference Include="FFmpegDotNet.bin.winx64" Version="9.0.2" />
+    <PackageReference Include="FFmpegDotNet._AutoGen" Version="9.0.1" />
+  </ItemGroup>
+</Project>
