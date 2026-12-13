@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 namespace PlayableRecorder;
 
 internal sealed record UpdateRelease(string Tag, string Version, string PageUrl, IReadOnlyList<UpdateAsset> Assets);
-internal sealed record UpdateAsset(string Name, long Size, Uri DownloadUrl);
+internal sealed record UpdateAsset(string Name, long Size, Uri DownloadUrl, string? Digest);
 internal sealed record UpdateProgress(int Percent, long Received, long Total);
 
 internal static class UpdateService
@@ -21,7 +21,6 @@ internal static class UpdateService
     public const string ReleasePageUrl = "https://github.com/" + Repository + "/releases/latest";
     public const string PortableArchiveName = "PlayableShowcase-win-x64.zip";
     public const string SingleFileName = "PlayableShowcase.exe";
-    private const string ChecksumsName = "SHA256SUMS";
     private const long MaxAssetSize = 2L * 1024 * 1024 * 1024;
 
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
@@ -61,7 +60,8 @@ internal static class UpdateService
         var assets = (release.Assets ?? []).Select(asset => new UpdateAsset(
             asset.Name ?? string.Empty,
             asset.Size,
-            TrustedGitHubUrl(asset.BrowserDownloadUrl, "release asset"))).ToArray();
+            TrustedGitHubUrl(asset.BrowserDownloadUrl, "release asset"),
+            asset.Digest)).ToArray();
         return new UpdateRelease(release.TagName, NormalizeVersion(release.TagName), pageUrl.AbsoluteUri, assets);
     }
 
@@ -88,12 +88,9 @@ internal static class UpdateService
         var downloadToken = timeout.Token;
         var assetName = singleFile ? SingleFileName : PortableArchiveName;
         var asset = FindUniqueAsset(release, assetName);
-        var checksumsAsset = FindUniqueAsset(release, ChecksumsName);
         if (asset.Size <= 0 || asset.Size > MaxAssetSize)
             throw new InvalidDataException("The update package has an invalid size.");
-
-        var sums = await ReadSmallTextAsync(checksumsAsset.DownloadUrl, downloadToken);
-        var expectedHash = FindChecksum(sums, assetName);
+        var expectedHash = ParseAssetDigest(asset.Digest, assetName);
         var updatesDirectory = GetUpdatesDirectory();
         Directory.CreateDirectory(updatesDirectory);
         var extension = singleFile ? ".exe" : ".zip";
@@ -281,18 +278,6 @@ internal static class UpdateService
             throw new HttpRequestException($"{operation} returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
     }
 
-    private static async Task<string> ReadSmallTextAsync(Uri uri, CancellationToken cancellationToken)
-    {
-        using var response = await SendTrustedGetAsync(uri, isApi: false, cancellationToken);
-        EnsureSuccess(response, "Checksum download");
-        if (response.Content.Headers.ContentLength is > 1_048_576) throw new InvalidDataException("The checksum file is too large.");
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var reader = new StreamReader(stream);
-        var text = await reader.ReadToEndAsync(cancellationToken);
-        if (text.Length > 1_048_576) throw new InvalidDataException("The checksum file is too large.");
-        return text;
-    }
-
     private static async Task<string> FileSha256Async(string path, CancellationToken cancellationToken)
     {
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, useAsync: true);
@@ -300,20 +285,15 @@ internal static class UpdateService
         return Convert.ToHexString(hash);
     }
 
-    private static string FindChecksum(string sums, string assetName)
+    private static string ParseAssetDigest(string? digest, string assetName)
     {
-        var matches = new List<string>();
-        foreach (var line in sums.Split('\n'))
-        {
-            var trimmed = line.Trim();
-            if (trimmed.Length < 66) continue;
-            var hash = trimmed[..64];
-            var name = trimmed[64..].Trim().TrimStart('*').Trim();
-            if (name == assetName && Regex.IsMatch(hash, "^[a-fA-F0-9]{64}$", RegexOptions.CultureInvariant))
-                matches.Add(hash);
-        }
-        if (matches.Count != 1) throw new InvalidDataException($"The checksum file must contain exactly one entry for {assetName}.");
-        return matches[0];
+        const string prefix = "sha256:";
+        if (digest is null || !digest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"GitHub did not provide a SHA-256 digest for {assetName}.");
+        var hash = digest[prefix.Length..];
+        if (!Regex.IsMatch(hash, "^[a-fA-F0-9]{64}$", RegexOptions.CultureInvariant))
+            throw new InvalidDataException($"GitHub returned an invalid SHA-256 digest for {assetName}.");
+        return hash;
     }
 
     private static bool IsStableVersion(string? value) => value is not null && StableVersionPattern.IsMatch(value);
@@ -343,5 +323,6 @@ internal static class UpdateService
         [JsonPropertyName("name")] public string? Name { get; init; }
         [JsonPropertyName("size")] public long Size { get; init; }
         [JsonPropertyName("browser_download_url")] public string? BrowserDownloadUrl { get; init; }
+        [JsonPropertyName("digest")] public string? Digest { get; init; }
     }
 }

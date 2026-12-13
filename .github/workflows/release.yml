@@ -32,19 +32,6 @@ jobs:
         shell: pwsh
         run: .\scripts\publish.ps1 -CreateArchive -CreateSingleExe
 
-      - name: Create checksums
-        shell: pwsh
-        run: |
-          $assets = @(
-            'dist/PlayableShowcase-win-x64.zip',
-            'dist/PlayableShowcase.exe'
-          )
-          $lines = foreach ($asset in $assets) {
-            $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash *$([System.IO.Path]::GetFileName($asset))"
-          }
-          [System.IO.File]::WriteAllLines('dist/SHA256SUMS', $lines, [System.Text.Encoding]::ASCII)
-
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
@@ -53,6 +40,5 @@ jobs:
           files: |
             dist/PlayableShowcase-win-x64.zip
             dist/PlayableShowcase.exe
-            dist/SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
