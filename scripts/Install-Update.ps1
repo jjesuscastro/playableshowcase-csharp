@@ -368,6 +368,16 @@ try {
             throw 'The downloaded archive does not contain a valid portable app.'
         }
 
+        foreach ($launcherFile in @('Start Playable Showcase.lnk', 'Create Shortcut.bat')) {
+            $existingLauncher = Join-Path $job.InstallTarget $launcherFile
+            $stagedLauncher = Join-Path $stageRoot $launcherFile
+            if ((Test-Path -LiteralPath $existingLauncher -PathType Leaf) -and
+                ($launcherFile -eq 'Start Playable Showcase.lnk' -or
+                    -not (Test-Path -LiteralPath $stagedLauncher -PathType Leaf))) {
+                Copy-Item -LiteralPath $existingLauncher -Destination $stagedLauncher -Force
+            }
+        }
+
         $backupPath = $job.InstallTarget + '.update-backup'
         if (Test-Path -LiteralPath $backupPath) { throw 'An update backup already exists beside the app.' }
         $updateStep = 'Moving the current portable app out of the way'

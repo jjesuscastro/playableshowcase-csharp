@@ -31,6 +31,7 @@ Get-ChildItem $appFolder -Directory | ForEach-Object {
 }
 
 Copy-Item (Join-Path $projectRoot 'README.md') -Destination $packageRoot -Force
+Copy-Item (Join-Path $PSScriptRoot 'Create Shortcut.bat') -Destination $packageRoot -Force
 
 . (Join-Path $PSScriptRoot 'New-PortableShortcut.ps1')
 New-PortableShortcut -PackageRoot $packageRoot

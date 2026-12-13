@@ -33,7 +33,7 @@ interface IPortableShellLink
     void SetShowCmd(int showCommand);
     void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder iconPath, int size, out int iconIndex);
     void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string iconPath, int iconIndex);
-    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string shortcutPath, uint reserved);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string relativeTargetPath, uint reserved);
     void Resolve(IntPtr window, uint flags);
     void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
 }
@@ -51,7 +51,7 @@ public static class PortableShortcutWriter
             link.SetPath(targetPath);
             link.SetWorkingDirectory(workingDirectory);
             link.SetDescription(description);
-            link.SetRelativePath(shortcutPath, 0);
+            link.SetRelativePath(@".\app\PlayableShowcase.exe", 0);
             ((IPersistFile)link).Save(shortcutPath, true);
         }
         finally
