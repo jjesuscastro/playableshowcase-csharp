@@ -51,6 +51,8 @@ public partial class MainWindow : Window
         };
         checklistView.SortDescriptions.Add(new SortDescription(nameof(HtmlChecklistItem.DisplayName), ListSortDirection.Ascending));
         ChecklistList.ItemsSource = checklistView;
+        StateChanged += Window_StateChanged;
+        Window_StateChanged(this, EventArgs.Empty);
         Closing += MainWindow_Closing;
         Loaded += async (_, _) => await InitializeSurfaceAsync();
         Closed += (_, _) =>
@@ -251,6 +253,49 @@ public partial class MainWindow : Window
 
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
 
+    private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+
+        var shiftPressed = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var handled = true;
+        switch (e.Key)
+        {
+            case Key.S when !shiftPressed:
+                SaveSession_Click(this, new RoutedEventArgs());
+                break;
+            case Key.O when shiftPressed:
+                OpenHtml_Click(this, new RoutedEventArgs());
+                break;
+            case Key.O:
+                LoadSession_Click(this, new RoutedEventArgs());
+                break;
+            case Key.R when !shiftPressed:
+                RefreshHtml_Click(this, new RoutedEventArgs());
+                break;
+            default:
+                handled = false;
+                break;
+        }
+
+        if (handled) e.Handled = true;
+    }
+
+    private void MinimizeWindow_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void ToggleWindowState_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void CloseWindow_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        if (MaximizeButton is null) return;
+        var isMaximized = WindowState == WindowState.Maximized;
+        MaximizeButton.Content = isMaximized ? "\u2750" : "\u25A1";
+        MaximizeButton.ToolTip = isMaximized ? "Restore" : "Maximize";
+    }
+
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (!_hasUnsavedSessionChanges) return;
@@ -409,6 +454,7 @@ public partial class MainWindow : Window
         else
         {
             _sourcePath = null;
+            OpenExternalButton.IsEnabled = false;
             if (_surface is not null)
             {
                 ResumePlayable();
@@ -504,6 +550,7 @@ public partial class MainWindow : Window
             _loadingChecklistItem = true;
             OpenButton.IsEnabled = false;
             RecordButton.IsEnabled = false;
+            OpenExternalButton.IsEnabled = false;
             SetBusy("Preparing HTML...");
             var html = await _htmlPreparer.PrepareAsync(item.Path, () =>
             {
@@ -523,6 +570,7 @@ public partial class MainWindow : Window
             _loadingChecklistItem = false;
             OpenButton.IsEnabled = true;
             RecordButton.IsEnabled = true;
+            OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
         }
     }
 
@@ -531,6 +579,7 @@ public partial class MainWindow : Window
         if (_recorder is not null || _surface is null || _loadingChecklistItem) return;
         OpenButton.IsEnabled = false;
         RefreshHtmlButton.IsEnabled = false;
+        OpenExternalButton.IsEnabled = false;
         RecordButton.IsEnabled = false;
         try
         {
@@ -548,7 +597,25 @@ public partial class MainWindow : Window
             SetBusy(null);
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
+            OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
             RecordButton.IsEnabled = true;
+        }
+    }
+
+    private void OpenExternal_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null || _sourcePath is null || !File.Exists(_sourcePath)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = _sourcePath,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Unable to open HTML in the default browser", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -601,6 +668,7 @@ public partial class MainWindow : Window
         else
         {
             _sourcePath = null;
+            OpenExternalButton.IsEnabled = false;
             if (_surface is not null) { ResumePlayable(); await _surface.LoadHtmlAsync(DemoHtml); }
             FooterLabel.Text = "Ready";
         }
@@ -632,6 +700,7 @@ public partial class MainWindow : Window
                 _recordingChecklistItem = ChecklistList.SelectedItem as HtmlChecklistItem;
                 OpenButton.IsEnabled = false;
                 RefreshHtmlButton.IsEnabled = false;
+                OpenExternalButton.IsEnabled = false;
                 using var firstFrame = _surface.GetLatestFrame()
                     ?? throw new InvalidOperationException("The HTML surface has not rendered its first frame yet.");
                 SetBusy("Starting recording...");
@@ -649,6 +718,7 @@ public partial class MainWindow : Window
                 _recordingChecklistItem = null;
                 OpenButton.IsEnabled = true;
                 RefreshHtmlButton.IsEnabled = true;
+                OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
                 MessageBox.Show(this, ex.Message, "Unable to start recording", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             return;
@@ -710,6 +780,7 @@ public partial class MainWindow : Window
             _recordingChecklistItem = null;
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
+            OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
             RecordButton.Content = "Ã¢â€”Â  Record";
             RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
             RecordButton.IsEnabled = true;
