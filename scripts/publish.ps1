@@ -30,8 +30,13 @@ Get-ChildItem $appFolder -Directory | ForEach-Object {
     }
 }
 
-Copy-Item (Join-Path $projectRoot 'README.md') -Destination $packageRoot -Force
 Copy-Item (Join-Path $PSScriptRoot 'Create Shortcut.bat') -Destination $packageRoot -Force
+
+# Older package folders may contain a README from prior builds; keep it out of release archives.
+$packageReadme = Join-Path $packageRoot 'README.md'
+if (Test-Path -LiteralPath $packageReadme) {
+    Remove-Item -LiteralPath $packageReadme -Force
+}
 
 . (Join-Path $PSScriptRoot 'New-PortableShortcut.ps1')
 New-PortableShortcut -PackageRoot $packageRoot
