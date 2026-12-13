@@ -12,6 +12,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using System.Text.Json;
 
 namespace PlayableRecorder;
 
@@ -30,17 +31,27 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<HtmlChecklistItem> _checklist = [];
     private HtmlChecklistItem? _recordingChecklistItem;
     private bool _loadingChecklistItem;
+    private bool _isApplyingSession;
+    private bool _hasUnsavedSessionChanges;
+    private string? _sessionFilePath;
+    private static readonly JsonSerializerOptions SessionJsonOptions = new() { WriteIndented = true };
 
     public MainWindow()
     {
         InitializeComponent();
         RecordingDatePicker.SelectedDate = DateTime.Today;
+        GameNameBox.TextChanged += SessionMetadata_Changed;
+        IterationBox.TextChanged += SessionMetadata_Changed;
+        RecordingDatePicker.SelectedDateChanged += SessionMetadata_Changed;
+        OutcomeBox.SelectionChanged += SessionMetadata_Changed;
+        FrameRateBox.SelectionChanged += SessionMetadata_Changed;
         var checklistView = new ListCollectionView(_checklist)
         {
             Culture = System.Globalization.CultureInfo.CurrentCulture
         };
         checklistView.SortDescriptions.Add(new SortDescription(nameof(HtmlChecklistItem.DisplayName), ListSortDirection.Ascending));
         ChecklistList.ItemsSource = checklistView;
+        Closing += MainWindow_Closing;
         Loaded += async (_, _) => await InitializeSurfaceAsync();
         Closed += (_, _) =>
         {
@@ -60,14 +71,22 @@ public partial class MainWindow : Window
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "PlayableRecorder", "CefCache");
             Directory.CreateDirectory(cachePath);
-            var cefSettings = new CefSettings { CachePath = cachePath };
+            var cefSettings = new CefSettings { CachePath = cachePath, Locale = "en-US" };
+#if CEF_SINGLE_FILE
+            cefSettings.BrowserSubprocessPath = Environment.ProcessPath
+                ?? throw new InvalidOperationException("Unable to locate the single-file application executable.");
+#endif
             cefSettings.CefCommandLineArgs["disable-gpu-compositing"] = "1";
             // Playables commonly start their looping BGM during page initialization,
             // before the first user interaction. Without this Chromium blocks that
             // autoplay while later interaction-triggered SFX still work.
             cefSettings.CefCommandLineArgs["autoplay-policy"] = "no-user-gesture-required";
             cefSettings.EnableAudio();
+#if CEF_SINGLE_FILE
+            if (!Cef.Initialize(cefSettings, performDependencyCheck: false))
+#else
             if (!Cef.Initialize(cefSettings))
+#endif
                 throw new InvalidOperationException("The Chromium runtime could not be initialized.");
             _cefStarted = true;
 
@@ -91,6 +110,7 @@ public partial class MainWindow : Window
                 _loadingChecklistItem = true;
                 ChecklistList.SelectedItem = item;
                 _loadingChecklistItem = false;
+                UpdateTaskStartAvailability();
                 await LoadChecklistItemAsync(item);
             }
             FooterLabel.Text = "Ready";
@@ -195,6 +215,8 @@ public partial class MainWindow : Window
             return;
         }
         if (ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
+        UpdateTaskStartAvailability();
+        MarkSessionChanged();
         await LoadChecklistItemAsync(item);
     }
 
@@ -203,6 +225,7 @@ public partial class MainWindow : Window
         if ((sender as FrameworkElement)?.Tag is HtmlChecklistItem item)
             item.StartTask(DateTime.Now);
         UpdateTaskStartAvailability();
+        MarkSessionChanged();
     }
 
     private void EndTask_Click(object sender, RoutedEventArgs e)
@@ -210,13 +233,254 @@ public partial class MainWindow : Window
         if ((sender as FrameworkElement)?.Tag is HtmlChecklistItem item)
             item.EndTask(DateTime.Now);
         UpdateTaskStartAvailability();
+        MarkSessionChanged();
     }
 
     private void UpdateTaskStartAvailability()
     {
         var activeTask = _checklist.FirstOrDefault(item => item.TaskStartedAt.HasValue && !item.TaskEndedAt.HasValue);
+        var currentItem = ChecklistList.SelectedItem as HtmlChecklistItem;
         foreach (var item in _checklist)
+        {
             item.CanStartAnotherTask = activeTask is null || ReferenceEquals(item, activeTask);
+            item.IsCurrentHtml = ReferenceEquals(item, currentItem);
+        }
+    }
+
+    private void SessionMetadata_Changed(object? sender, RoutedEventArgs e) => MarkSessionChanged();
+
+    private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_hasUnsavedSessionChanges) return;
+
+        var choice = MessageBox.Show(this,
+            "This session has unsaved changes. Save the session before closing?",
+            "Unsaved session", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+        if (choice == MessageBoxResult.Cancel)
+        {
+            e.Cancel = true;
+            return;
+        }
+        if (choice == MessageBoxResult.No) return;
+
+        try
+        {
+            var path = _sessionFilePath;
+            if (path is null)
+            {
+                var dialog = new SaveFileDialog
+                {
+                    Title = "Save recording session",
+                    Filter = "Playable Showcase session (*.json)|*.json",
+                    DefaultExt = ".json",
+                    AddExtension = true,
+                    OverwritePrompt = true,
+                    FileName = "PlayableShowcase-session.json"
+                };
+                if (dialog.ShowDialog(this) != true)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                path = dialog.FileName;
+            }
+
+            SaveSessionToPath(path);
+            _sessionFilePath = path;
+            _hasUnsavedSessionChanges = false;
+            UpdateSessionStateLabel();
+        }
+        catch (Exception ex)
+        {
+            e.Cancel = true;
+            MessageBox.Show(this, ex.Message, "Unable to save session", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void SaveSession_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null) return;
+
+        var path = _sessionFilePath;
+        if (path is null)
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = "Save recording session",
+                    Filter = "Playable Showcase session (*.json)|*.json",
+                DefaultExt = ".json",
+                AddExtension = true,
+                OverwritePrompt = true,
+                    FileName = "PlayableShowcase-session.json"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            path = dialog.FileName;
+        }
+
+        try
+        {
+            SaveSessionToPath(path);
+            _sessionFilePath = path;
+            _hasUnsavedSessionChanges = false;
+            UpdateSessionStateLabel();
+            FooterLabel.Text = $"Session saved · {path}";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Unable to save session", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private async void LoadSession_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null) return;
+        if (_checklist.Count > 0 && MessageBox.Show(this,
+                "Loading a session will replace the current checklist and its progress. Continue?",
+                "Load session", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        var dialog = new OpenFileDialog
+        {
+            Title = "Load recording session",
+            Filter = "Playable Showcase session (*.json)|*.json|JSON files (*.json)|*.json",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        RecordingSession session;
+        try
+        {
+            var json = await File.ReadAllTextAsync(dialog.FileName);
+            session = JsonSerializer.Deserialize<RecordingSession>(json, SessionJsonOptions)
+                ?? throw new InvalidDataException("The selected file does not contain a recording session.");
+            if (session.Version != 1)
+                throw new InvalidDataException($"Session version {session.Version} is not supported.");
+            if (session.Items is null)
+                throw new InvalidDataException("The session file does not contain an HTML checklist.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Unable to load session", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        _isApplyingSession = true;
+        try
+        {
+            _checklist.Clear();
+            foreach (var savedItem in session.Items.Where(item => !string.IsNullOrWhiteSpace(item.Path)))
+            {
+                var item = new HtmlChecklistItem(savedItem.Path);
+                item.RestoreState(savedItem.TaskStartedAt, savedItem.TaskEndedAt, savedItem.IsCompleted, savedItem.RecordedFilePath);
+                _checklist.Add(item);
+            }
+
+            GameNameBox.Text = session.GameName ?? string.Empty;
+            IterationBox.Text = string.IsNullOrWhiteSpace(session.Iteration) ? "01" : session.Iteration;
+            RecordingDatePicker.SelectedDate = session.RecordingDate == default ? DateTime.Today : session.RecordingDate;
+            OutcomeBox.SelectedIndex = session.OutcomeCode == "02" ? 1 : 0;
+            FrameRateBox.SelectedIndex = session.FrameRate == 30 ? 0 : 1;
+            _sessionFilePath = dialog.FileName;
+            UpdateChecklistProgress();
+            _hasUnsavedSessionChanges = false;
+            UpdateSessionStateLabel();
+        }
+        finally
+        {
+            _isApplyingSession = false;
+        }
+
+        var selectedItem = _checklist.FirstOrDefault(item =>
+            string.Equals(item.Path, session.SelectedHtmlPath, StringComparison.OrdinalIgnoreCase) && File.Exists(item.Path) &&
+            !string.IsNullOrWhiteSpace(item.Path));
+        selectedItem ??= _checklist.FirstOrDefault(item => File.Exists(item.Path));
+        _loadingChecklistItem = true;
+        ChecklistList.SelectedItem = selectedItem;
+        _loadingChecklistItem = false;
+        UpdateTaskStartAvailability();
+
+        if (selectedItem is not null)
+        {
+            await LoadChecklistItemAsync(selectedItem);
+        }
+        else
+        {
+            _sourcePath = null;
+            if (_surface is not null)
+            {
+                ResumePlayable();
+                await _surface.LoadHtmlAsync(DemoHtml);
+            }
+        }
+
+        var missingFiles = _checklist.Count(item => !File.Exists(item.Path));
+        FooterLabel.Text = missingFiles == 0
+            ? $"Session loaded · {_checklist.Count} HTMLs"
+            : $"Session loaded · {missingFiles} HTML file(s) not found";
+    }
+
+    private void SaveSessionToPath(string path)
+    {
+        var session = new RecordingSession
+        {
+            SavedAt = DateTime.Now,
+            SelectedHtmlPath = (ChecklistList.SelectedItem as HtmlChecklistItem)?.Path,
+            GameName = GameNameBox.Text,
+            Iteration = IterationBox.Text,
+            RecordingDate = RecordingDatePicker.SelectedDate ?? DateTime.Today,
+            OutcomeCode = (OutcomeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "01",
+            FrameRate = FrameRateBox.SelectedIndex == 0 ? 30 : 60,
+            Items = _checklist.Select(item => new RecordingSessionItem
+            {
+                Path = item.Path,
+                TaskStartedAt = item.TaskStartedAt,
+                TaskEndedAt = item.TaskEndedAt,
+                IsCompleted = item.IsCompleted,
+                RecordedFilePath = item.RecordedFilePath
+            }).ToList()
+        };
+
+        var fullPath = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        var temporaryPath = fullPath + ".tmp";
+        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(session, SessionJsonOptions));
+        File.Move(temporaryPath, fullPath, overwrite: true);
+    }
+
+    private void MarkSessionChanged()
+    {
+        if (_isApplyingSession) return;
+        _hasUnsavedSessionChanges = true;
+        UpdateSessionStateLabel();
+        AutoSaveSessionIfAvailable();
+    }
+
+    private void UpdateSessionStateLabel()
+    {
+        SessionStateLabel.Text = _hasUnsavedSessionChanges
+            ? "Unsaved changes"
+            : _sessionFilePath is null ? "No session saved" : "Session saved";
+        SessionStateLabel.Foreground = _hasUnsavedSessionChanges
+            ? (System.Windows.Media.Brush)FindResource("AccentHoverBrush")
+            : (System.Windows.Media.Brush)FindResource("TextMutedBrush");
+    }
+
+    private void AutoSaveSessionIfAvailable()
+    {
+        if (_isApplyingSession || _sessionFilePath is null) return;
+        try
+        {
+            SaveSessionToPath(_sessionFilePath);
+            _hasUnsavedSessionChanges = false;
+            UpdateSessionStateLabel();
+        }
+        catch (Exception ex)
+        {
+            FooterLabel.Text = $"Session autosave failed · {ex.Message}";
+        }
     }
 
     private void CopyTimestamps_Click(object sender, RoutedEventArgs e)
@@ -322,6 +586,9 @@ public partial class MainWindow : Window
     private async void RemoveHtml_Click(object sender, RoutedEventArgs e)
     {
         if (_recorder is not null || (sender as FrameworkElement)?.Tag is not HtmlChecklistItem item) return;
+        if (MessageBox.Show(this, $"Remove '{item.DisplayName}' from the checklist? Its timestamps and saved progress will also be removed from this session.",
+                "Remove HTML", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
         var wasSelected = ReferenceEquals(ChecklistList.SelectedItem, item);
         _checklist.Remove(item);
         UpdateChecklistProgress();
@@ -329,6 +596,7 @@ public partial class MainWindow : Window
         _loadingChecklistItem = true;
         ChecklistList.SelectedItem = ChecklistList.Items.Cast<HtmlChecklistItem>().FirstOrDefault();
         _loadingChecklistItem = false;
+        UpdateTaskStartAvailability();
         if (ChecklistList.SelectedItem is HtmlChecklistItem next) await LoadChecklistItemAsync(next);
         else
         {
@@ -345,6 +613,7 @@ public partial class MainWindow : Window
             ? "No HTMLs added"
             : $"{_checklist.Count(item => item.IsCompleted)} / {_checklist.Count} recorded";
         CopyTimestampsButton.IsEnabled = _checklist.Count > 0;
+        MarkSessionChanged();
     }
     private async void Record_Click(object sender, RoutedEventArgs e)
     {
@@ -421,7 +690,11 @@ public partial class MainWindow : Window
                 File.Delete(completedFile);
             }
             _recorder.CleanupTemporaryFiles();
-            if (_recordingChecklistItem is not null) { _recordingChecklistItem.IsCompleted = true; UpdateChecklistProgress(); }
+            if (_recordingChecklistItem is not null)
+            {
+                _recordingChecklistItem.MarkRecorded(destination);
+                UpdateChecklistProgress();
+            }
             FooterLabel.Text = $"Saved Ã‚Â· {destination}";
         }
         catch (Exception ex)

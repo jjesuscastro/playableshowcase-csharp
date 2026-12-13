@@ -1,25 +1,58 @@
-param([switch]$CreateArchive)
+param([switch]$CreateArchive, [switch]$CreateSingleExe)
 
 $ErrorActionPreference = 'Stop'
 
-$packageRoot = Join-Path $PSScriptRoot 'dist\PlayableRecorder-portable'
+$packageRoot = Join-Path $PSScriptRoot 'dist\PlayableShowcase-portable'
 $appFolder = Join-Path $packageRoot 'app'
-$archivePath = Join-Path $PSScriptRoot 'dist\PlayableRecorder-win-x64.zip'
+$archivePath = Join-Path $PSScriptRoot 'dist\PlayableShowcase-win-x64.zip'
 
 New-Item -ItemType Directory -Path $appFolder -Force | Out-Null
 dotnet publish (Join-Path $PSScriptRoot 'PlayableRecorder.csproj') `
-    -c Release -r win-x64 --self-contained true -o $appFolder
+    -c Release -r win-x64 --self-contained true -p:SatelliteResourceLanguages=en-US -o $appFolder
 if ($LASTEXITCODE -ne 0) {
     throw 'dotnet publish failed.'
 }
 
+# Keep the Chromium English (United States) language packs and remove other locales.
+$localesFolder = Join-Path $appFolder 'locales'
+if (Test-Path $localesFolder) {
+    Get-ChildItem $localesFolder -File | Where-Object { $_.Name -notmatch '^en-US(?:_|\.pak$)' } |
+        Remove-Item -Force
+}
+
+# Remove non-English .NET satellite assemblies from the portable folder.
+Get-ChildItem $appFolder -Directory | ForEach-Object {
+    try { $culture = [System.Globalization.CultureInfo]::GetCultureInfo($_.Name) }
+    catch { return }
+    if ($culture.TwoLetterISOLanguageName -ne 'en') {
+        Remove-Item -LiteralPath $_.FullName -Recurse -Force
+    }
+}
+
 $shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut((Join-Path $packageRoot 'Start PlayableRecorder.lnk'))
-$shortcut.TargetPath = Join-Path $appFolder 'PlayableRecorder.exe'
+$shortcut = $shell.CreateShortcut((Join-Path $packageRoot 'Start Playable Showcase.lnk'))
+$shortcut.TargetPath = Join-Path $appFolder 'PlayableShowcase.exe'
 $shortcut.WorkingDirectory = $appFolder
-$shortcut.Description = 'Launch Playable Recorder'
+$shortcut.Description = 'Launch Playable Showcase'
 $shortcut.Save()
 Copy-Item (Join-Path $PSScriptRoot 'README.md') -Destination $packageRoot -Force
+
+if ($CreateSingleExe) {
+    $singleFileStage = Join-Path $PSScriptRoot 'build\single-file-publish'
+    $singleFileExe = Join-Path $PSScriptRoot 'dist\PlayableShowcase.exe'
+    New-Item -ItemType Directory -Path $singleFileStage -Force | Out-Null
+
+    dotnet publish (Join-Path $PSScriptRoot 'PlayableRecorder.csproj') `
+        -c Release -r win-x64 --self-contained true `
+        -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true `
+        -p:IncludeNativeLibrariesForSelfExtract=true -p:SatelliteResourceLanguages=en-US `
+        -p:DebugType=None -o $singleFileStage
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Single-file publish failed.'
+    }
+
+    Copy-Item (Join-Path $singleFileStage 'PlayableShowcase.exe') $singleFileExe -Force
+}
 
 if ($CreateArchive) {
     Compress-Archive -Path (Join-Path $packageRoot '*') `

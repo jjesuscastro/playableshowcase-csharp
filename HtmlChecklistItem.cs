@@ -6,7 +6,9 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
     private bool _isCompleted;
     private DateTime? _taskStartedAt;
     private DateTime? _taskEndedAt;
+    private string? _recordedFilePath;
     private bool _canStartAnotherTask = true;
+    private bool _isCurrentHtml;
     public string Path { get; }
     public string DisplayName => System.IO.Path.GetFileName(Path);
     public DateTime? TaskStartedAt
@@ -35,7 +37,7 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             OnPropertyChanged(nameof(StatusText));
         }
     }
-    public bool CanStartTask => TaskStartedAt is null && TaskEndedAt is null && _canStartAnotherTask;
+    public bool CanStartTask => TaskStartedAt is null && TaskEndedAt is null && _canStartAnotherTask && _isCurrentHtml;
     public bool CanStartAnotherTask
     {
         get => _canStartAnotherTask;
@@ -46,7 +48,38 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             OnPropertyChanged(nameof(CanStartTask));
         }
     }
-    public bool CanEndTask => TaskStartedAt is not null && TaskEndedAt is null;
+    public bool IsCurrentHtml
+    {
+        get => _isCurrentHtml;
+        set
+        {
+            if (_isCurrentHtml == value) return;
+            _isCurrentHtml = value;
+            OnPropertyChanged(nameof(CanStartTask));
+            OnPropertyChanged(nameof(CanEndTask));
+        }
+    }
+    public bool CanEndTask => TaskStartedAt is not null && TaskEndedAt is null && IsCurrentHtml;
+
+    public string? RecordedFilePath
+    {
+        get => _recordedFilePath;
+        private set => _recordedFilePath = value;
+    }
+
+    public void RestoreState(DateTime? taskStartedAt, DateTime? taskEndedAt, bool isCompleted, string? recordedFilePath)
+    {
+        TaskStartedAt = taskStartedAt;
+        TaskEndedAt = taskEndedAt;
+        IsCompleted = isCompleted;
+        RecordedFilePath = recordedFilePath;
+    }
+
+    public void MarkRecorded(string path)
+    {
+        RecordedFilePath = path;
+        IsCompleted = true;
+    }
 
     public void StartTask(DateTime time)
     {

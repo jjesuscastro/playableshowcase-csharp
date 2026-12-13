@@ -1,4 +1,4 @@
-# Playable Recorder
+# Playable Showcase
 
 Standalone Windows app for previewing interactive HTML in a portrait canvas and saving a recording as MP4.
 
@@ -31,7 +31,15 @@ Choose **Add HTMLs** to add one or more files to the checklist, then select an i
 .\publish.ps1
 ```
 
-The portable folder keeps runtime files together in `dist/PlayableRecorder-portable/app` and includes a **Start PlayableRecorder** shortcut at its root. Copy the complete folder when moving it to another PC. To also create a ZIP, run `./publish.ps1 -CreateArchive`.
+The portable folder keeps runtime files together in `dist/PlayableShowcase-portable/app` and includes a **Start Playable Showcase** shortcut at its root. It includes only English Chromium and .NET localization resources. Copy the complete folder when moving it to another PC. To also create a ZIP, run `./publish.ps1 -CreateArchive`.
+
+To also build a single-file executable, run:
+
+```powershell
+.\publish.ps1 -CreateSingleExe
+```
+
+This creates `dist/PlayableShowcase.exe` (about 739 MB). It bundles the app, .NET runtime, Chromium, and FFmpeg. At startup, it extracts the native runtime files into the user's temporary .NET folder before launching the app.
 
 The built-in demo's **Play 2.5s sound** button provides a quick audio synchronization check. The preview is a downscaled view of the same 1080 × 1920 browser render used for recording.
 
