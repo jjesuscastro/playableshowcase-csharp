@@ -42,6 +42,9 @@ public partial class MainWindow : Window
     private TaskCompletionSource<bool>? _toastActionCompletion;
     private string? _sessionFilePath;
     private static readonly JsonSerializerOptions SessionJsonOptions = new() { WriteIndented = true };
+    private static string TutorialSeenPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PlayableRecorder", "tutorial-seen.flag");
 
     public MainWindow()
     {
@@ -67,6 +70,18 @@ public partial class MainWindow : Window
         Closing += MainWindow_Closing;
         Loaded += async (_, _) =>
         {
+            if (!File.Exists(TutorialSeenPath))
+            {
+                ShowTutorial();
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(TutorialSeenPath)!);
+                    File.WriteAllText(TutorialSeenPath, DateTimeOffset.UtcNow.ToString("O"));
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+
             var initialized = await InitializeSurfaceAsync();
             var updatedVersion = initialized
                 ? UpdateService.ConfirmUpdatedStartup(Environment.GetCommandLineArgs())
@@ -96,7 +111,12 @@ public partial class MainWindow : Window
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "PlayableRecorder", "CefCache");
             Directory.CreateDirectory(cachePath);
-            var cefSettings = new CefSettings { CachePath = cachePath, Locale = "en-US" };
+            var cefSettings = new CefSettings
+            {
+                CachePath = cachePath,
+                Locale = "en-US",
+                LogSeverity = CefSharp.LogSeverity.Disable
+            };
 #if CEF_SINGLE_FILE
             cefSettings.BrowserSubprocessPath = Environment.ProcessPath
                 ?? throw new InvalidOperationException("Unable to locate the single-file application executable.");
@@ -422,7 +442,7 @@ public partial class MainWindow : Window
                 ShowToast("Stop the recording before installing an update.", warning: true);
                 return;
             }
-            if (!ConfirmSessionCanClose()) return;
+            if (!ConfirmSessionCanClose("installing the update")) return;
 
             updateStage = "preparing the update installer";
             var status = await Task.Run(() => UpdateInstaller.Start(stagedPackage, release.Version, singleFile));
@@ -452,11 +472,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool ConfirmSessionCanClose()
+    private bool ConfirmSessionCanClose(string action = "exiting")
     {
         if (!_hasUnsavedSessionChanges) return true;
         var choice = MessageBox.Show(this,
-            "This session has unsaved changes. Save the session before installing the update?",
+            $"This session has unsaved changes. Save the session before {action}?",
             "Unsaved session", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
         if (choice == MessageBoxResult.Cancel) return false;
         if (choice == MessageBoxResult.No) return true;
@@ -516,6 +536,58 @@ public partial class MainWindow : Window
             return;
         }
         e.Cancel = !ConfirmSessionCanClose();
+    }
+
+    private void RepeatTutorial_Click(object sender, RoutedEventArgs e) => ShowTutorial();
+
+    private void ShowTutorial() => new TutorialWindow { Owner = this }.ShowDialog();
+
+    private void ClearCacheAndExit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null)
+        {
+            ShowToast("Stop and save the recording before clearing temporary files.", warning: true);
+            return;
+        }
+        if (_checkingForUpdates)
+        {
+            ShowToast("Wait for the update check or download to finish before clearing temporary files.", warning: true);
+            return;
+        }
+
+        var appName = Path.GetFileNameWithoutExtension(Environment.ProcessPath);
+        foreach (var process in Process.GetProcessesByName(appName))
+        {
+            try
+            {
+                if (process.Id != Environment.ProcessId)
+                {
+                    ShowToast("Close other Playable Showcase windows before clearing temporary files.", warning: true);
+                    return;
+                }
+            }
+            finally { process.Dispose(); }
+        }
+
+        if (!ConfirmSessionCanClose("clearing temporary files and exiting")) return;
+        var confirmation = MessageBox.Show(this,
+            "This clears the browser cache, prepared HTML cache, temporary recording data, and staged update files, then exits. The first-launch tutorial will show again next time. Saved sessions, source HTMLs, and completed MP4 videos are kept. Continue?",
+            "Clear Cache and Exit", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirmation != MessageBoxResult.Yes) return;
+
+        try
+        {
+            TemporaryFileCleaner.Start();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Unable to Start Cache Cleanup", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        _skipCloseConfirmation = true;
+        ShutdownBrowser();
+        Close();
     }
 
     private void SaveSession_Click(object sender, RoutedEventArgs e)

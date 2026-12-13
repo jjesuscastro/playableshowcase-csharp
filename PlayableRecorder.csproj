@@ -20,6 +20,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="scripts\Install-Update.ps1" LogicalName="PlayableRecorder.Install-Update.ps1" />
+    <EmbeddedResource Include="scripts\Clear-Temporary-Files.ps1" LogicalName="PlayableRecorder.Clear-Temporary-Files.ps1" />
     <PackageReference Include="NAudio" Version="3.3.0" />
     <PackageReference Include="CefSharp.OffScreen.NETCore" Version="156.0.150" />
     <PackageReference Include="FFmpegDotNet.bin.winx64" Version="9.0.2" />

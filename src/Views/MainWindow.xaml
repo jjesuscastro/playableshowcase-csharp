@@ -42,6 +42,9 @@
       </MenuItem>
       <MenuItem Header="_Help">
         <MenuItem Header="Check for _Updates" Click="CheckForUpdatesMenu_Click" />
+        <Separator />
+        <MenuItem Header="_Repeat Tutorial" Click="RepeatTutorial_Click" />
+        <MenuItem Header="Clear Cache and E_xit" Click="ClearCacheAndExit_Click" />
       </MenuItem>
     </Menu>
 
