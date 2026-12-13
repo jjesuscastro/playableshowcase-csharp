@@ -152,10 +152,21 @@
         </StackPanel>
       </DockPanel>
     </Border>
-    <Border x:Name="BlockedToast" Grid.RowSpan="4" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-            Margin="0,0,22,52" Padding="15,10" CornerRadius="8" Background="#FF29252F"
-            BorderBrush="#FF8B6BFF" BorderThickness="1" Visibility="Collapsed" IsHitTestVisible="False">
-      <TextBlock x:Name="BlockedToastText" Foreground="White" FontWeight="SemiBold" FontSize="12" />
+    <Border x:Name="AppToast" Grid.RowSpan="4" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+            Margin="0,0,22,52" Padding="14,10" CornerRadius="8" Background="#FF29252F"
+            BorderBrush="#FF8B6BFF" BorderThickness="1" Visibility="Collapsed" Panel.ZIndex="20"
+            MaxWidth="520" IsHitTestVisible="True">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock x:Name="AppToastText" Foreground="White" FontWeight="SemiBold" FontSize="12"
+                   TextWrapping="Wrap" VerticalAlignment="Center" />
+        <Button x:Name="AppToastActionButton" Grid.Column="1" Visibility="Collapsed" Click="ToastAction_Click"
+                Padding="10,4" Margin="12,0,0,0" FontSize="11" FontWeight="SemiBold"
+                VerticalAlignment="Center" />
+        <Button x:Name="AppToastDismissButton" Grid.Column="2" Content="&#x00D7;" ToolTip="Dismiss notification"
+                Click="DismissToast_Click" Padding="8,0" Margin="6,0,0,0" FontSize="16"
+                MinWidth="28" MinHeight="24" VerticalAlignment="Center" />
+      </Grid>
     </Border>
 
     <Grid x:Name="BusyOverlay" Grid.RowSpan="4" Panel.ZIndex="30" Background="#B90A0C12"

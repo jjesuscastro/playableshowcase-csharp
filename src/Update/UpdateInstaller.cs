@@ -43,9 +43,11 @@ internal static class UpdateInstaller
         using (var helper = File.Create(helperPath))
             resource.CopyTo(helper);
 
+        using var parentProcess = Process.GetCurrentProcess();
         var job = new UpdateJob(
             singleFile ? "single-file" : "portable",
             Environment.ProcessId,
+            parentProcess.StartTime.ToUniversalTime().Ticks,
             installTarget,
             stagedPackage,
             version,
@@ -61,9 +63,9 @@ internal static class UpdateInstaller
             FileName = powershell,
             UseShellExecute = false,
             CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
             WorkingDirectory = updateDirectory
         };
+        startInfo.ArgumentList.Add("-STA");
         startInfo.ArgumentList.Add("-NoProfile");
         startInfo.ArgumentList.Add("-NonInteractive");
         startInfo.ArgumentList.Add("-ExecutionPolicy");
@@ -89,8 +91,21 @@ internal static class UpdateInstaller
 
     private static string ComputeFileSha256(string path)
     {
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return Convert.ToHexString(SHA256.HashData(file));
+        IOException? lastError = null;
+        for (var attempt = 1; attempt <= 20; attempt++)
+        {
+            try
+            {
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                return Convert.ToHexString(SHA256.HashData(file));
+            }
+            catch (IOException ex)
+            {
+                lastError = ex;
+                if (attempt < 20) Thread.Sleep(500);
+            }
+        }
+        throw new IOException($"The staged update file is still in use or unreadable: {path}", lastError);
     }
 
     private static void TryDelete(string path)
@@ -101,6 +116,7 @@ internal static class UpdateInstaller
     private sealed record UpdateJob(
         string Mode,
         int ParentProcessId,
+        long ParentProcessStartTimeUtcTicks,
         string InstallTarget,
         string StagedPackage,
         string Version,

@@ -30,11 +30,10 @@ Get-ChildItem $appFolder -Directory | ForEach-Object {
     }
 }
 
-$launcherPath = Join-Path $packageRoot 'Start Playable Showcase.cmd'
-@('@echo off', 'start "" /D "%~dp0app" "%~dp0app\PlayableShowcase.exe" %*') |
-    Set-Content -LiteralPath $launcherPath -Encoding ASCII
-Remove-Item -LiteralPath (Join-Path $packageRoot 'Start Playable Showcase.lnk') -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $projectRoot 'README.md') -Destination $packageRoot -Force
+
+. (Join-Path $PSScriptRoot 'New-PortableShortcut.ps1')
+New-PortableShortcut -PackageRoot $packageRoot
 
 if ($CreateSingleExe) {
     $singleFileStage = Join-Path $projectRoot 'build\single-file-publish'

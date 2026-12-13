@@ -25,7 +25,7 @@ public partial class MainWindow : Window
     private CefHtmlSurface? _surface;
     private readonly WriteableBitmap _previewBitmap = new(CefHtmlSurface.Width, CefHtmlSurface.Height, 96, 96, PixelFormats.Bgra32, null);
     private DispatcherTimer? _previewTimer;
-    private DispatcherTimer? _blockedToastTimer;
+    private DispatcherTimer? _toastTimer;
     private bool _cefStarted;
     private bool _isMuted;
     private DateTime _recordingStartedAt;
@@ -37,7 +37,9 @@ public partial class MainWindow : Window
     private bool _hasUnsavedSessionChanges;
     private bool _checkingForUpdates;
     private bool _skipCloseConfirmation;
+    private bool _browserShutdown;
     private CancellationTokenSource? _updateDownloadCancellation;
+    private TaskCompletionSource<bool>? _toastActionCompletion;
     private string? _sessionFilePath;
     private static readonly JsonSerializerOptions SessionJsonOptions = new() { WriteIndented = true };
 
@@ -70,20 +72,18 @@ public partial class MainWindow : Window
                 ? UpdateService.ConfirmUpdatedStartup(Environment.GetCommandLineArgs())
                 : null;
             if (updatedVersion is not null)
-                MessageBox.Show(this, $"Playable Showcase updated to v{updatedVersion}.", "Update complete", MessageBoxButton.OK, MessageBoxImage.Information);
+                ShowToast($"Playable Showcase updated to v{updatedVersion}.");
 
             var updateError = UpdateService.ConsumeUpdateError();
             if (updateError is not null)
-                MessageBox.Show(this, $"The update could not be installed. The previous version was restored.\n\n{updateError}", "Update failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ShowToast($"The update failed and the previous version was restored. {updateError}", warning: true, durationSeconds: 0);
 
-            _ = CheckForUpdatesAsync(manual: false);
+            if (updateError is null) _ = CheckForUpdatesAsync(manual: false);
         };
         Closed += (_, _) =>
         {
-            _previewTimer?.Stop();
-            _blockedToastTimer?.Stop();
-            _surface?.Dispose();
-            if (_cefStarted) Cef.Shutdown();
+            _toastTimer?.Stop();
+            ShutdownBrowser();
         };
     }
 
@@ -174,6 +174,22 @@ public partial class MainWindow : Window
         BusyOverlay.Visibility = Visibility.Visible;
     }
 
+    private void ShutdownBrowser()
+    {
+        if (_browserShutdown) return;
+        _browserShutdown = true;
+        _previewTimer?.Stop();
+        try { _surface?.Dispose(); }
+        catch { }
+        _surface = null;
+        if (_cefStarted)
+        {
+            try { Cef.Shutdown(); }
+            catch { }
+            _cefStarted = false;
+        }
+    }
+
     private void ShowBlockedToast(string kind, string url)
     {
         Dispatcher.BeginInvoke(() =>
@@ -185,22 +201,68 @@ public partial class MainWindow : Window
                 destination = url;
             if (destination.Length > 40) destination = destination[..37] + "…";
 
-            BlockedToastText.Text = string.IsNullOrEmpty(destination)
+            ShowToast(string.IsNullOrEmpty(destination)
                 ? $"{kind} blocked"
-                : $"{kind} blocked · {destination}";
-            BlockedToast.Visibility = Visibility.Visible;
-            _blockedToastTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            _blockedToastTimer.Stop();
-            _blockedToastTimer.Tick -= BlockedToastTimer_Tick;
-            _blockedToastTimer.Tick += BlockedToastTimer_Tick;
-            _blockedToastTimer.Start();
+                : $"{kind} blocked · {destination}");
         });
     }
 
-    private void BlockedToastTimer_Tick(object? sender, EventArgs e)
+    private void ShowToast(string message, bool warning = false, int durationSeconds = 6)
     {
-        _blockedToastTimer?.Stop();
-        BlockedToast.Visibility = Visibility.Collapsed;
+        DismissToast();
+        AppToastText.Text = message;
+        AppToast.BorderBrush = warning ? new SolidColorBrush(Color.FromRgb(255, 170, 90)) : new SolidColorBrush(Color.FromRgb(139, 107, 255));
+        AppToastActionButton.Visibility = Visibility.Collapsed;
+        AppToastDismissButton.Content = "×";
+        AppToastDismissButton.ToolTip = "Dismiss notification";
+        AppToast.Visibility = Visibility.Visible;
+        _toastTimer ??= new DispatcherTimer();
+        _toastTimer.Interval = TimeSpan.FromSeconds(durationSeconds);
+        _toastTimer.Stop();
+        _toastTimer.Tick -= ToastTimer_Tick;
+        _toastTimer.Tick += ToastTimer_Tick;
+        if (durationSeconds > 0) _toastTimer.Start();
+    }
+
+    private Task<bool> ShowActionToastAsync(string message, string actionLabel)
+    {
+        ShowToast(message, durationSeconds: 0);
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _toastActionCompletion = completion;
+        AppToastActionButton.Content = actionLabel;
+        AppToastActionButton.Visibility = Visibility.Visible;
+        AppToastDismissButton.Content = "Later";
+        AppToastDismissButton.ToolTip = "Dismiss update notification";
+        return completion.Task;
+    }
+
+    private void ToastTimer_Tick(object? sender, EventArgs e) => DismissToast();
+
+    private void DismissToast_Click(object sender, RoutedEventArgs e) => DismissToast();
+
+    private void ToastAction_Click(object sender, RoutedEventArgs e)
+    {
+        var completion = _toastActionCompletion;
+        _toastActionCompletion = null;
+        HideToast();
+        completion?.TrySetResult(true);
+    }
+
+    private void DismissToast()
+    {
+        var completion = _toastActionCompletion;
+        _toastActionCompletion = null;
+        HideToast();
+        completion?.TrySetResult(false);
+    }
+
+    private void HideToast()
+    {
+        _toastTimer?.Stop();
+        AppToast.Visibility = Visibility.Collapsed;
+        AppToastActionButton.Visibility = Visibility.Collapsed;
+        AppToastDismissButton.Content = "×";
+        AppToastDismissButton.ToolTip = "Dismiss notification";
     }
 
     private async Task RefreshHtmlForRecordingAsync()
@@ -290,6 +352,7 @@ public partial class MainWindow : Window
         _checkingForUpdates = true;
         var originalFooter = FooterLabel.Text;
         var downloadAccepted = false;
+        var updateStage = "checking for the latest release";
         try
         {
             if (manual) FooterLabel.Text = "Checking for updates...";
@@ -297,7 +360,7 @@ public partial class MainWindow : Window
             if (release is null)
             {
                 if (manual)
-                    MessageBox.Show(this, "No stable release has been published yet.", "Check for Updates", MessageBoxButton.OK, MessageBoxImage.Information);
+                    ShowToast("No stable release has been published yet.");
                 return;
             }
 
@@ -305,27 +368,27 @@ public partial class MainWindow : Window
             if (UpdateService.CompareVersions(release.Version, currentVersion) <= 0)
             {
                 if (manual)
-                    MessageBox.Show(this, $"Playable Showcase is up to date (v{currentVersion}).", "Check for Updates", MessageBoxButton.OK, MessageBoxImage.Information);
+                    ShowToast($"Playable Showcase is up to date (v{currentVersion}).");
                 return;
             }
 
             var isSupportedInstall = UpdateService.TryGetInstallTarget(out var singleFile, out _);
+            var updateAction = await ShowActionToastAsync(
+                isSupportedInstall
+                    ? $"Playable Showcase v{release.Version} is available."
+                    : $"Playable Showcase v{release.Version} is available. This copy cannot update itself.",
+                isSupportedInstall ? "Download" : "Open Release");
+            if (!updateAction) return;
+
             if (!isSupportedInstall)
             {
-                var openRelease = MessageBox.Show(this,
-                    $"Playable Showcase v{release.Version} is available. This copy cannot update itself. Open the release page?",
-                    "Update available", MessageBoxButton.YesNo, MessageBoxImage.Information);
-                if (openRelease == MessageBoxResult.Yes)
-                    Process.Start(new ProcessStartInfo(UpdateService.ReleasePageUrl) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(UpdateService.ReleasePageUrl) { UseShellExecute = true });
                 return;
             }
 
-            var downloadNow = MessageBox.Show(this,
-                $"Playable Showcase v{release.Version} is available. Download the update now?",
-                "Update available", MessageBoxButton.YesNo, MessageBoxImage.Information);
-            if (downloadNow != MessageBoxResult.Yes) return;
             downloadAccepted = true;
 
+            updateStage = "downloading the update";
             FooterLabel.Text = $"Downloading update v{release.Version}...";
             var progress = new Progress<UpdateProgress>(value =>
             {
@@ -347,23 +410,27 @@ public partial class MainWindow : Window
                     CancelUpdateButton.Visibility = Visibility.Collapsed;
                 }
             }
+            updateStage = "waiting for the install choice";
             FooterLabel.Text = $"Update v{release.Version} is ready";
 
-            var installNow = MessageBox.Show(this,
-                $"Playable Showcase v{release.Version} is ready. Save your work before restarting to install it.",
-                "Update ready", MessageBoxButton.YesNo, MessageBoxImage.Information);
-            if (installNow != MessageBoxResult.Yes) return;
+            var installNow = await ShowActionToastAsync(
+                $"Playable Showcase v{release.Version} is ready. Save your work before restarting.",
+                "Install and Restart");
+            if (!installNow) return;
             if (_recorder is not null)
             {
-                MessageBox.Show(this, "Stop the recording before installing an update.", "Update ready", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ShowToast("Stop the recording before installing an update.", warning: true);
                 return;
             }
             if (!ConfirmSessionCanClose()) return;
 
+            updateStage = "preparing the update installer";
             var status = await Task.Run(() => UpdateInstaller.Start(stagedPackage, release.Version, singleFile));
             FooterLabel.Text = status;
             _skipCloseConfirmation = true;
-            Close();
+            updateStage = "shutting down the browser before replacement";
+            try { ShutdownBrowser(); }
+            finally { Close(); }
         }
         catch (OperationCanceledException)
         {
@@ -373,7 +440,7 @@ public partial class MainWindow : Window
         {
             FooterLabel.Text = "Update check failed";
             if (manual || downloadAccepted)
-                MessageBox.Show(this, ex.Message, "Playable Showcase update failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ShowToast($"Update failed while {updateStage}: {ex.Message}", warning: true, durationSeconds: 0);
         }
         finally
         {

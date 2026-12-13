@@ -96,10 +96,24 @@ internal static class UpdateService
         var extension = singleFile ? ".exe" : ".zip";
         var target = Path.Combine(updatesDirectory, $"PlayableShowcase-v{release.Version}{extension}");
 
-        if (File.Exists(target) && string.Equals(await FileSha256Async(target, downloadToken), expectedHash, StringComparison.OrdinalIgnoreCase))
-            return target;
+        if (File.Exists(target))
+        {
+            try
+            {
+                if (string.Equals(await FileSha256Async(target, downloadToken), expectedHash, StringComparison.OrdinalIgnoreCase))
+                    return target;
+            }
+            catch (IOException)
+            {
+                // Another app instance may be checking or installing this shared cache file.
+                target = CreateUniqueUpdatePath(updatesDirectory, release.Version, extension);
+            }
 
-        var partial = target + ".partial";
+            if (File.Exists(target))
+                target = CreateUniqueUpdatePath(updatesDirectory, release.Version, extension);
+        }
+
+        var partial = target + $".{Guid.NewGuid():N}.partial";
         try
         {
             using var response = await SendTrustedGetAsync(asset.DownloadUrl, isApi: false, downloadToken);
@@ -108,28 +122,49 @@ internal static class UpdateService
             if (actualSize.HasValue && actualSize.Value != asset.Size)
                 throw new InvalidDataException("The update size does not match the release metadata.");
 
-            await using var input = await response.Content.ReadAsStreamAsync(downloadToken);
-            await using var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, 131072, useAsync: true);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[131072];
             long received = 0;
-            while (true)
             {
-                var count = await input.ReadAsync(buffer, downloadToken);
-                if (count == 0) break;
-                received += count;
-                if (received > asset.Size) throw new InvalidDataException("The update exceeds its advertised size.");
-                hash.AppendData(buffer, 0, count);
-                await output.WriteAsync(buffer.AsMemory(0, count), downloadToken);
-                progress?.Report(new UpdateProgress((int)(received * 100 / asset.Size), received, asset.Size));
+                await using var input = await response.Content.ReadAsStreamAsync(downloadToken);
+                await using var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, 131072, useAsync: true);
+                while (true)
+                {
+                    var count = await input.ReadAsync(buffer, downloadToken);
+                    if (count == 0) break;
+                    received += count;
+                    if (received > asset.Size) throw new InvalidDataException("The update exceeds its advertised size.");
+                    hash.AppendData(buffer, 0, count);
+                    await output.WriteAsync(buffer.AsMemory(0, count), downloadToken);
+                    progress?.Report(new UpdateProgress((int)(received * 100 / asset.Size), received, asset.Size));
+                }
+                await output.FlushAsync(downloadToken);
             }
-            await output.FlushAsync(downloadToken);
+
             if (received != asset.Size) throw new InvalidDataException("The update download is incomplete.");
             var actualHash = Convert.ToHexString(hash.GetHashAndReset());
             if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The update checksum did not match. Try checking for updates again.");
 
-            File.Move(partial, target, overwrite: true);
+            try
+            {
+                File.Move(partial, target);
+            }
+            catch (IOException) when (File.Exists(target))
+            {
+                string? existingHash = null;
+                try { existingHash = await FileSha256Async(target, downloadToken); }
+                catch (IOException) { }
+                if (string.Equals(existingHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(partial);
+                    return target;
+                }
+
+                var uniqueTarget = CreateUniqueUpdatePath(updatesDirectory, release.Version, extension);
+                File.Move(partial, uniqueTarget);
+                target = uniqueTarget;
+            }
             return target;
         }
         finally
@@ -280,10 +315,26 @@ internal static class UpdateService
 
     private static async Task<string> FileSha256Async(string path, CancellationToken cancellationToken)
     {
-        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, useAsync: true);
-        var hash = await SHA256.HashDataAsync(file, cancellationToken);
-        return Convert.ToHexString(hash);
+        IOException? lastError = null;
+        for (var attempt = 1; attempt <= 20; attempt++)
+        {
+            try
+            {
+                await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 131072, useAsync: true);
+                var hash = await SHA256.HashDataAsync(file, cancellationToken);
+                return Convert.ToHexString(hash);
+            }
+            catch (IOException ex)
+            {
+                lastError = ex;
+                if (attempt < 20) await Task.Delay(500, cancellationToken);
+            }
+        }
+        throw new IOException($"The update file is still in use or unreadable: {path}", lastError);
     }
+
+    private static string CreateUniqueUpdatePath(string directory, string version, string extension) =>
+        Path.Combine(directory, $"PlayableShowcase-v{version}-{Environment.ProcessId}-{Guid.NewGuid():N}{extension}");
 
     private static string ParseAssetDigest(string? digest, string assetName)
     {
