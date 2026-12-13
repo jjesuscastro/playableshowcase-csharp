@@ -31,7 +31,7 @@ Choose **Add HTMLs** to add one or more files to the checklist, then select an i
 .\scripts\publish.ps1
 ```
 
-The portable folder keeps runtime files together in `dist/PlayableShowcase-portable/app` and includes a **Start Playable Showcase** shortcut at its root. It includes only English Chromium and .NET localization resources. Copy the complete folder when moving it to another PC. To also create a ZIP, run `./scripts/publish.ps1 -CreateArchive`.
+The portable folder keeps runtime files together in `dist/PlayableShowcase/app` and includes a **Start Playable Showcase** shortcut at its root. It includes only English Chromium and .NET localization resources. Copy the complete folder when moving it to another PC. To also create a ZIP, run `./scripts/publish.ps1 -CreateArchive`.
 
 To also build a single-file executable, run:
 

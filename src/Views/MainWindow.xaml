@@ -13,7 +13,7 @@
   <Grid>
     <Grid.RowDefinitions>
       <RowDefinition Height="38" />
-      <RowDefinition Height="28" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
       <RowDefinition Height="40" />
     </Grid.RowDefinitions>
@@ -143,7 +143,7 @@
         <TextBlock x:Name="FooterLabel" Text="Ready" Foreground="{StaticResource TextMutedBrush}" FontSize="10" VerticalAlignment="Center" />
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
           <TextBlock x:Name="SessionStateLabel" Text="No session" Foreground="{StaticResource TextMutedBrush}" FontSize="9" VerticalAlignment="Center" Margin="0,0,14,0" />
-          <TextBlock Text="00784 JJGC" Foreground="#FF62697A" FontSize="9" FontWeight="Bold" VerticalAlignment="Center" />
+          <TextBlock x:Name="VersionLabel" Text="00784 JJGC" Foreground="#FF62697A" FontSize="9" FontWeight="Bold" VerticalAlignment="Center" />
         </StackPanel>
       </DockPanel>
     </Border>

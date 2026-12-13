@@ -337,12 +337,18 @@ internal sealed class CefHtmlSurface : IDisposable
                   }
                 });
               };
-              let mraidValue = wrapMraid(window.mraid);
+              const missingMraid = {
+                open(url) {
+                  notify('MRAID CTA', url);
+                  throw new ReferenceError('mraid is not defined');
+                }
+              };
+              let mraidValue = wrapMraid(window.mraid) || missingMraid;
               try {
                 Object.defineProperty(window, 'mraid', {
                   configurable: true,
                   get: () => mraidValue,
-                  set: value => { mraidValue = wrapMraid(value); }
+                  set: value => { mraidValue = wrapMraid(value) || missingMraid; }
                 });
               } catch (_) {}
 

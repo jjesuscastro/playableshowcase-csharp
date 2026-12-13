@@ -13,6 +13,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Text.Json;
+using System.Reflection;
 
 namespace PlayableRecorder;
 
@@ -39,6 +40,10 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        var appVersion = typeof(Program).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?.Split('+', 2)[0];
+        VersionLabel.Text = $"00784 JJGC - v{appVersion ?? "0.0.0"}";
         RecordingDatePicker.SelectedDate = DateTime.Today;
         GameNameBox.TextChanged += SessionMetadata_Changed;
         IterationBox.TextChanged += SessionMetadata_Changed;

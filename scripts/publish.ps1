@@ -3,7 +3,7 @@ param([switch]$CreateArchive, [switch]$CreateSingleExe)
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$packageRoot = Join-Path $projectRoot 'dist\PlayableShowcase-portable'
+$packageRoot = Join-Path $projectRoot 'dist\PlayableShowcase'
 $appFolder = Join-Path $packageRoot 'app'
 $archivePath = Join-Path $projectRoot 'dist\PlayableShowcase-win-x64.zip'
 
