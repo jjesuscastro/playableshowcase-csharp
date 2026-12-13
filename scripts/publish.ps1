@@ -30,16 +30,15 @@ Get-ChildItem $appFolder -Directory | ForEach-Object {
     }
 }
 
-Copy-Item (Join-Path $PSScriptRoot 'Create Shortcut.bat') -Destination $packageRoot -Force
+Copy-Item (Join-Path $PSScriptRoot 'Setup.bat') -Destination $packageRoot -Force
 
-# Older package folders may contain a README from prior builds; keep it out of release archives.
-$packageReadme = Join-Path $packageRoot 'README.md'
-if (Test-Path -LiteralPath $packageReadme) {
-    Remove-Item -LiteralPath $packageReadme -Force
+# Older package folders may contain files removed from the release layout.
+foreach ($obsoleteFile in @('README.md', 'Start Playable Showcase.lnk', 'Create Shortcut.bat')) {
+    $obsoletePath = Join-Path $packageRoot $obsoleteFile
+    if (Test-Path -LiteralPath $obsoletePath) {
+        Remove-Item -LiteralPath $obsoletePath -Force
+    }
 }
-
-. (Join-Path $PSScriptRoot 'New-PortableShortcut.ps1')
-New-PortableShortcut -PackageRoot $packageRoot
 
 if ($CreateSingleExe) {
     $singleFileStage = Join-Path $projectRoot 'build\single-file-publish'

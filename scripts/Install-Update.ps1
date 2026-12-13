@@ -368,7 +368,7 @@ try {
             throw 'The downloaded archive does not contain a valid portable app.'
         }
 
-        foreach ($launcherFile in @('Start Playable Showcase.lnk', 'Create Shortcut.bat')) {
+        foreach ($launcherFile in @('Start Playable Showcase.lnk', 'Setup.bat')) {
             $existingLauncher = Join-Path $job.InstallTarget $launcherFile
             $stagedLauncher = Join-Path $stageRoot $launcherFile
             if ((Test-Path -LiteralPath $existingLauncher -PathType Leaf) -and
