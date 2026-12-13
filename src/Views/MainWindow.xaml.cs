@@ -63,7 +63,11 @@ public partial class MainWindow : Window
         {
             Culture = System.Globalization.CultureInfo.CurrentCulture
         };
-        checklistView.SortDescriptions.Add(new SortDescription(nameof(HtmlChecklistItem.DisplayName), ListSortDirection.Ascending));
+        checklistView.CustomSort = Comparer<HtmlChecklistItem>.Create((left, right) =>
+            checklistView.Culture.CompareInfo.Compare(
+                left.DisplayName,
+                right.DisplayName,
+                System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.NumericOrdering));
         ChecklistList.ItemsSource = checklistView;
         StateChanged += Window_StateChanged;
         Window_StateChanged(this, EventArgs.Empty);
