@@ -28,9 +28,9 @@ jobs:
             throw "Release tag v$tagVersion does not match project version $version."
           }
 
-      - name: Build portable package and single-file executable
+      - name: Build portable package
         shell: pwsh
-        run: .\scripts\publish.ps1 -CreateArchive -CreateSingleExe
+        run: .\scripts\publish.ps1 -CreateArchive
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
@@ -39,6 +39,5 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/PlayableShowcase-win-x64.zip
-            dist/PlayableShowcase.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
