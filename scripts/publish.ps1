@@ -30,12 +30,10 @@ Get-ChildItem $appFolder -Directory | ForEach-Object {
     }
 }
 
-$shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut((Join-Path $packageRoot 'Start Playable Showcase.lnk'))
-$shortcut.TargetPath = Join-Path $appFolder 'PlayableShowcase.exe'
-$shortcut.WorkingDirectory = $appFolder
-$shortcut.Description = 'Launch Playable Showcase'
-$shortcut.Save()
+$launcherPath = Join-Path $packageRoot 'Start Playable Showcase.cmd'
+@('@echo off', 'start "" /D "%~dp0app" "%~dp0app\PlayableShowcase.exe" %*') |
+    Set-Content -LiteralPath $launcherPath -Encoding ASCII
+Remove-Item -LiteralPath (Join-Path $packageRoot 'Start Playable Showcase.lnk') -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $projectRoot 'README.md') -Destination $packageRoot -Force
 
 if ($CreateSingleExe) {

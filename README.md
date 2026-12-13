@@ -31,7 +31,7 @@ Choose **Add HTMLs** to add one or more files to the checklist, then select an i
 .\scripts\publish.ps1
 ```
 
-The portable folder keeps runtime files together in `dist/PlayableShowcase/app` and includes a **Start Playable Showcase** shortcut at its root. It includes only English Chromium and .NET localization resources. Copy the complete folder when moving it to another PC. To also create a ZIP, run `./scripts/publish.ps1 -CreateArchive`.
+The portable folder keeps runtime files together in `dist/PlayableShowcase/app` and includes a **Start Playable Showcase.cmd** launcher at its root. It includes only English Chromium and .NET localization resources. Copy the complete folder when moving it to another PC. To also create a ZIP, run `./scripts/publish.ps1 -CreateArchive`.
 
 To also build a single-file executable, run:
 
@@ -44,5 +44,11 @@ This creates `dist/PlayableShowcase.exe` (about 739 MB). It bundles the app, .NE
 The built-in demo's **Play 2.5s sound** button provides a quick audio synchronization check. The preview is a downscaled view of the same 1080 × 1920 browser render used for recording.
 
 Intermediate and compiled build files are kept under `build/`.
+
+## Updates and releases
+
+Playable Showcase checks GitHub Releases after startup and when you choose **Help → Check for Updates** or click the version in the footer. Stable releases use `vMAJOR.MINOR.PATCH` tags that match the `<Version>` in `PlayableRecorder.csproj`. Push a matching tag to build and publish the portable ZIP, single-file executable, and SHA-256 checksums.
+
+When an update is available, the app asks before downloading it. After verifying the checksum, it offers to install and restart. The portable package is replaced as a folder; the single-file build is replaced as one executable. Both paths keep a backup until the updated app starts successfully.
 
 Local HTML is opened as a file URL. Files that reference neighboring assets work through their relative paths. Only audio rendered by the Chromium process tree is recorded; sounds from other apps are excluded.

@@ -40,6 +40,9 @@
         <MenuItem Header="_Refresh HTML" InputGestureText="Ctrl+R" Click="RefreshHtml_Click" />
         <MenuItem Header="E_xit" Click="Exit_Click" />
       </MenuItem>
+      <MenuItem Header="_Help">
+        <MenuItem Header="Check for _Updates" Click="CheckForUpdatesMenu_Click" />
+      </MenuItem>
     </Menu>
 
     <Grid Grid.Row="2" Margin="14,14,14,12">
@@ -141,9 +144,11 @@
       <DockPanel Margin="20,0">
         <Ellipse Width="6" Height="6" Fill="#FF7B80A0" VerticalAlignment="Center" Margin="0,0,8,0" />
         <TextBlock x:Name="FooterLabel" Text="Ready" Foreground="{StaticResource TextMutedBrush}" FontSize="10" VerticalAlignment="Center" />
+        <Button x:Name="CancelUpdateButton" Content="Cancel download" Visibility="Collapsed" Click="CancelUpdateDownload_Click"
+                Padding="6,2" FontSize="9" Margin="10,0,0,0" VerticalAlignment="Center" />
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
           <TextBlock x:Name="SessionStateLabel" Text="No session" Foreground="{StaticResource TextMutedBrush}" FontSize="9" VerticalAlignment="Center" Margin="0,0,14,0" />
-          <TextBlock x:Name="VersionLabel" Text="00784 JJGC" Foreground="#FF62697A" FontSize="9" FontWeight="Bold" VerticalAlignment="Center" />
+          <TextBlock x:Name="VersionLabel" Text="00784 JJGC" Foreground="#FF62697A" FontSize="9" FontWeight="Bold" VerticalAlignment="Center" Cursor="Hand" ToolTip="Check for Updates" MouseLeftButtonUp="CheckForUpdatesFooter_Click" />
         </StackPanel>
       </DockPanel>
     </Border>

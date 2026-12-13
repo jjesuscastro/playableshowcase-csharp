@@ -14,6 +14,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Text.Json;
 using System.Reflection;
+using System.Diagnostics;
 
 namespace PlayableRecorder;
 
@@ -34,6 +35,9 @@ public partial class MainWindow : Window
     private bool _loadingChecklistItem;
     private bool _isApplyingSession;
     private bool _hasUnsavedSessionChanges;
+    private bool _checkingForUpdates;
+    private bool _skipCloseConfirmation;
+    private CancellationTokenSource? _updateDownloadCancellation;
     private string? _sessionFilePath;
     private static readonly JsonSerializerOptions SessionJsonOptions = new() { WriteIndented = true };
 
@@ -59,7 +63,21 @@ public partial class MainWindow : Window
         StateChanged += Window_StateChanged;
         Window_StateChanged(this, EventArgs.Empty);
         Closing += MainWindow_Closing;
-        Loaded += async (_, _) => await InitializeSurfaceAsync();
+        Loaded += async (_, _) =>
+        {
+            var initialized = await InitializeSurfaceAsync();
+            var updatedVersion = initialized
+                ? UpdateService.ConfirmUpdatedStartup(Environment.GetCommandLineArgs())
+                : null;
+            if (updatedVersion is not null)
+                MessageBox.Show(this, $"Playable Showcase updated to v{updatedVersion}.", "Update complete", MessageBoxButton.OK, MessageBoxImage.Information);
+
+            var updateError = UpdateService.ConsumeUpdateError();
+            if (updateError is not null)
+                MessageBox.Show(this, $"The update could not be installed. The previous version was restored.\n\n{updateError}", "Update failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+            _ = CheckForUpdatesAsync(manual: false);
+        };
         Closed += (_, _) =>
         {
             _previewTimer?.Stop();
@@ -69,7 +87,7 @@ public partial class MainWindow : Window
         };
     }
 
-    private async Task InitializeSurfaceAsync()
+    private async Task<bool> InitializeSurfaceAsync()
     {
         SetBusy("Starting browser engine...");
         try
@@ -108,7 +126,7 @@ public partial class MainWindow : Window
 
             await _surface.InitializeAsync();
             await _surface.LoadHtmlAsync(DemoHtml);
-            var initialHtml = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(File.Exists);
+            var initialHtml = UpdateService.FindHtmlArgument(Environment.GetCommandLineArgs().Skip(1).ToArray());
             if (initialHtml is not null)
             {
                 var item = new HtmlChecklistItem(Path.GetFullPath(initialHtml));
@@ -122,12 +140,14 @@ public partial class MainWindow : Window
             }
             FooterLabel.Text = "Ready";
             SetBusy(null);
+            return true;
         }
         catch (Exception ex)
         {
             SetBusy(null);
             FooterLabel.Text = ex.Message;
             MessageBox.Show(this, ex.Message, "Unable to initialize Chromium", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
         }
     }
 
@@ -258,6 +278,126 @@ public partial class MainWindow : Window
 
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
 
+    private async void CheckForUpdatesMenu_Click(object sender, RoutedEventArgs e) => await CheckForUpdatesAsync(manual: true);
+
+    private async void CheckForUpdatesFooter_Click(object sender, MouseButtonEventArgs e) => await CheckForUpdatesAsync(manual: true);
+
+    private void CancelUpdateDownload_Click(object sender, RoutedEventArgs e) => _updateDownloadCancellation?.Cancel();
+
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_checkingForUpdates) return;
+        _checkingForUpdates = true;
+        var originalFooter = FooterLabel.Text;
+        var downloadAccepted = false;
+        try
+        {
+            if (manual) FooterLabel.Text = "Checking for updates...";
+            var release = await UpdateService.GetLatestReleaseAsync();
+            if (release is null)
+            {
+                if (manual)
+                    MessageBox.Show(this, "No stable release has been published yet.", "Check for Updates", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var currentVersion = UpdateService.CurrentVersion;
+            if (UpdateService.CompareVersions(release.Version, currentVersion) <= 0)
+            {
+                if (manual)
+                    MessageBox.Show(this, $"Playable Showcase is up to date (v{currentVersion}).", "Check for Updates", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var isSupportedInstall = UpdateService.TryGetInstallTarget(out var singleFile, out _);
+            if (!isSupportedInstall)
+            {
+                var openRelease = MessageBox.Show(this,
+                    $"Playable Showcase v{release.Version} is available. This copy cannot update itself. Open the release page?",
+                    "Update available", MessageBoxButton.YesNo, MessageBoxImage.Information);
+                if (openRelease == MessageBoxResult.Yes)
+                    Process.Start(new ProcessStartInfo(UpdateService.ReleasePageUrl) { UseShellExecute = true });
+                return;
+            }
+
+            var downloadNow = MessageBox.Show(this,
+                $"Playable Showcase v{release.Version} is available. Download the update now?",
+                "Update available", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (downloadNow != MessageBoxResult.Yes) return;
+            downloadAccepted = true;
+
+            FooterLabel.Text = $"Downloading update v{release.Version}...";
+            var progress = new Progress<UpdateProgress>(value =>
+            {
+                if (IsLoaded && _updateDownloadCancellation?.IsCancellationRequested != true)
+                    FooterLabel.Text = $"Downloading update v{release.Version} · {value.Percent}%";
+            });
+            string stagedPackage;
+            using (var cancellation = new CancellationTokenSource())
+            {
+                _updateDownloadCancellation = cancellation;
+                CancelUpdateButton.Visibility = Visibility.Visible;
+                try
+                {
+                    stagedPackage = await UpdateService.DownloadAsync(release, singleFile, progress, cancellation.Token);
+                }
+                finally
+                {
+                    _updateDownloadCancellation = null;
+                    CancelUpdateButton.Visibility = Visibility.Collapsed;
+                }
+            }
+            FooterLabel.Text = $"Update v{release.Version} is ready";
+
+            var installNow = MessageBox.Show(this,
+                $"Playable Showcase v{release.Version} is ready. Save your work before restarting to install it.",
+                "Update ready", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (installNow != MessageBoxResult.Yes) return;
+            if (_recorder is not null)
+            {
+                MessageBox.Show(this, "Stop the recording before installing an update.", "Update ready", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (!ConfirmSessionCanClose()) return;
+
+            var status = await Task.Run(() => UpdateInstaller.Start(stagedPackage, release.Version, singleFile));
+            FooterLabel.Text = status;
+            _skipCloseConfirmation = true;
+            Close();
+        }
+        catch (OperationCanceledException)
+        {
+            FooterLabel.Text = "Update download canceled";
+        }
+        catch (Exception ex)
+        {
+            FooterLabel.Text = "Update check failed";
+            if (manual || downloadAccepted)
+                MessageBox.Show(this, ex.Message, "Playable Showcase update failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _checkingForUpdates = false;
+            _updateDownloadCancellation = null;
+            if (CancelUpdateButton is not null) CancelUpdateButton.Visibility = Visibility.Collapsed;
+            if (IsLoaded && (FooterLabel.Text is "Checking for updates..." or "Update check failed"))
+                FooterLabel.Text = originalFooter;
+        }
+    }
+
+    private bool ConfirmSessionCanClose()
+    {
+        if (!_hasUnsavedSessionChanges) return true;
+        var choice = MessageBox.Show(this,
+            "This session has unsaved changes. Save the session before installing the update?",
+            "Unsaved session", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+        if (choice == MessageBoxResult.Cancel) return false;
+        if (choice == MessageBoxResult.No) return true;
+
+        SaveSession_Click(this, new RoutedEventArgs());
+        return !_hasUnsavedSessionChanges;
+    }
+
     private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
@@ -303,50 +443,12 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (!_hasUnsavedSessionChanges) return;
-
-        var choice = MessageBox.Show(this,
-            "This session has unsaved changes. Save the session before closing?",
-            "Unsaved session", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
-        if (choice == MessageBoxResult.Cancel)
+        if (_skipCloseConfirmation)
         {
-            e.Cancel = true;
+            _skipCloseConfirmation = false;
             return;
         }
-        if (choice == MessageBoxResult.No) return;
-
-        try
-        {
-            var path = _sessionFilePath;
-            if (path is null)
-            {
-                var dialog = new SaveFileDialog
-                {
-                    Title = "Save recording session",
-                    Filter = "Playable Showcase session (*.json)|*.json",
-                    DefaultExt = ".json",
-                    AddExtension = true,
-                    OverwritePrompt = true,
-                    FileName = "PlayableShowcase-session.json"
-                };
-                if (dialog.ShowDialog(this) != true)
-                {
-                    e.Cancel = true;
-                    return;
-                }
-                path = dialog.FileName;
-            }
-
-            SaveSessionToPath(path);
-            _sessionFilePath = path;
-            _hasUnsavedSessionChanges = false;
-            UpdateSessionStateLabel();
-        }
-        catch (Exception ex)
-        {
-            e.Cancel = true;
-            MessageBox.Show(this, ex.Message, "Unable to save session", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+        e.Cancel = !ConfirmSessionCanClose();
     }
 
     private void SaveSession_Click(object sender, RoutedEventArgs e)
