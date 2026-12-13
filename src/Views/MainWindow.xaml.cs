@@ -158,11 +158,11 @@ public partial class MainWindow : Window
                 destination = uri.IsAbsoluteUri && !string.IsNullOrWhiteSpace(uri.Host) ? uri.Host : uri.Scheme;
             else if (!string.IsNullOrWhiteSpace(url))
                 destination = url;
-            if (destination.Length > 40) destination = destination[..37] + "Ã¢â‚¬Â¦";
+            if (destination.Length > 40) destination = destination[..37] + "…";
 
             BlockedToastText.Text = string.IsNullOrEmpty(destination)
                 ? $"{kind} blocked"
-                : $"{kind} blocked Ã‚Â· {destination}";
+                : $"{kind} blocked · {destination}";
             BlockedToast.Visibility = Visibility.Visible;
             _blockedToastTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
             _blockedToastTimer.Stop();
@@ -555,13 +555,13 @@ public partial class MainWindow : Window
             var html = await _htmlPreparer.PrepareAsync(item.Path, () =>
             {
                 SetBusy("Converting embedded media...");
-                FooterLabel.Text = "Converting embedded media for Chromium playbackÃ¢â‚¬Â¦";
+                FooterLabel.Text = "Converting embedded media for Chromium playback…";
             });
             ResumePlayable();
             SetBusy("Loading preview...");
             await _surface.LoadHtmlAsync(html, new Uri(Path.GetFullPath(item.Path)).AbsoluteUri);
             _sourcePath = item.Path;
-            FooterLabel.Text = $"Loaded Ã‚Â· {_sourcePath}";
+            FooterLabel.Text = $"Loaded · {_sourcePath}";
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Unable to open HTML", MessageBoxButton.OK, MessageBoxImage.Error); }
         finally
@@ -705,9 +705,9 @@ public partial class MainWindow : Window
                     ?? throw new InvalidOperationException("The HTML surface has not rendered its first frame yet.");
                 SetBusy("Starting recording...");
                 _recorder = await Mp4Recorder.CreateAsync((uint)Environment.ProcessId, fps, firstFrame);
-                RecordButton.Content = "Ã¢â€“Â   Stop";
+                RecordButton.Content = "■  Stop";
                 RecordButton.Background = System.Windows.Media.Brushes.DarkRed;
-                FooterLabel.Text = $"Recording Ã‚Â· {fps} fps Ã‚Â· native 1080 Ãƒâ€” 1920";
+                FooterLabel.Text = $"Recording · {fps} fps · native 1080 × 1920";
                 SetBusy(null);
             }
             catch (Exception ex)
@@ -729,7 +729,7 @@ public partial class MainWindow : Window
         {
             SetBusy("Finalizing MP4...");
             if (_surface is not null) await _surface.PausePageAsync();
-            FooterLabel.Text = "Recording finished Ã‚Â· preparing MP4";
+            FooterLabel.Text = "Recording finished · preparing MP4";
             var completedFile = await _recorder.StopAsync();
             var videosFolder = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
@@ -765,7 +765,7 @@ public partial class MainWindow : Window
                 _recordingChecklistItem.MarkRecorded(destination);
                 UpdateChecklistProgress();
             }
-            FooterLabel.Text = $"Saved Ã‚Â· {destination}";
+            FooterLabel.Text = $"Saved · {destination}";
         }
         catch (Exception ex)
         {
@@ -781,7 +781,7 @@ public partial class MainWindow : Window
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
-            RecordButton.Content = "Ã¢â€”Â  Record";
+            RecordButton.Content = "●  Record";
             RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
             RecordButton.IsEnabled = true;
         }
@@ -898,7 +898,7 @@ public partial class MainWindow : Window
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 30% 20%,#5939b9,#17131f 60%);font:16px system-ui;color:white}.card{text-align:center;padding:32px}button{border:0;border-radius:999px;background:#fff;color:#35246f;padding:14px 24px;margin:6px;font-weight:700;font-size:16px}small{display:block;color:#c9bdf5;margin-top:20px}</style>
         <script>function playTestTone(){const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();g.gain.value=.12;o.frequency.value=440;o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+2.5);setTimeout(()=>c.close(),2800)}</script></head>
-        <body><div class="card"><h1>Make it move.</h1><button onclick="this.textContent='Nice!'">Try an interaction</button><button onclick="playTestTone()">Play 2.5s sound</button><small>Portrait HTML preview Ã‚Â· 9:16</small></div></body></html>
+        <body><div class="card"><h1>Make it move.</h1><button onclick="this.textContent='Nice!'">Try an interaction</button><button onclick="playTestTone()">Play 2.5s sound</button><small>Portrait HTML preview · 9:16</small></div></body></html>
         """;
 }
 

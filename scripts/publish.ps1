@@ -2,12 +2,13 @@ param([switch]$CreateArchive, [switch]$CreateSingleExe)
 
 $ErrorActionPreference = 'Stop'
 
-$packageRoot = Join-Path $PSScriptRoot 'dist\PlayableShowcase-portable'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$packageRoot = Join-Path $projectRoot 'dist\PlayableShowcase-portable'
 $appFolder = Join-Path $packageRoot 'app'
-$archivePath = Join-Path $PSScriptRoot 'dist\PlayableShowcase-win-x64.zip'
+$archivePath = Join-Path $projectRoot 'dist\PlayableShowcase-win-x64.zip'
 
 New-Item -ItemType Directory -Path $appFolder -Force | Out-Null
-dotnet publish (Join-Path $PSScriptRoot 'PlayableRecorder.csproj') `
+dotnet publish (Join-Path $projectRoot 'PlayableRecorder.csproj') `
     -c Release -r win-x64 --self-contained true -p:SatelliteResourceLanguages=en-US -o $appFolder
 if ($LASTEXITCODE -ne 0) {
     throw 'dotnet publish failed.'
@@ -35,14 +36,14 @@ $shortcut.TargetPath = Join-Path $appFolder 'PlayableShowcase.exe'
 $shortcut.WorkingDirectory = $appFolder
 $shortcut.Description = 'Launch Playable Showcase'
 $shortcut.Save()
-Copy-Item (Join-Path $PSScriptRoot 'README.md') -Destination $packageRoot -Force
+Copy-Item (Join-Path $projectRoot 'README.md') -Destination $packageRoot -Force
 
 if ($CreateSingleExe) {
-    $singleFileStage = Join-Path $PSScriptRoot 'build\single-file-publish'
-    $singleFileExe = Join-Path $PSScriptRoot 'dist\PlayableShowcase.exe'
+    $singleFileStage = Join-Path $projectRoot 'build\single-file-publish'
+    $singleFileExe = Join-Path $projectRoot 'dist\PlayableShowcase.exe'
     New-Item -ItemType Directory -Path $singleFileStage -Force | Out-Null
 
-    dotnet publish (Join-Path $PSScriptRoot 'PlayableRecorder.csproj') `
+    dotnet publish (Join-Path $projectRoot 'PlayableRecorder.csproj') `
         -c Release -r win-x64 --self-contained true `
         -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true `
         -p:IncludeNativeLibrariesForSelfExtract=true -p:SatelliteResourceLanguages=en-US `
