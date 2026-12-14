@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private bool _cefStarted;
     private bool _isMuted;
     private DateTime _recordingStartedAt;
+    private string? _recordingGameName;
     private readonly PlayableHtmlPreparer _htmlPreparer = new();
     private readonly ObservableCollection<HtmlChecklistItem> _checklist = [];
     private HtmlChecklistItem? _recordingChecklistItem;
@@ -59,7 +60,7 @@ public partial class MainWindow : Window
             ?.Split('+', 2)[0];
         VersionLabel.Text = $"00784 JJGC - v{appVersion ?? "0.0.0"}";
         RecordingDatePicker.SelectedDate = DateTime.Today;
-        GameNameBox.TextChanged += SessionMetadata_Changed;
+        GameNameBox.TextChanged += GameName_Changed;
         IterationBox.TextChanged += SessionMetadata_Changed;
         RecordingDatePicker.SelectedDateChanged += SessionMetadata_Changed;
         OutcomeBox.SelectionChanged += SessionMetadata_Changed;
@@ -393,10 +394,20 @@ public partial class MainWindow : Window
             _loadingChecklistItem = false;
             return;
         }
+        if (e.RemovedItems.OfType<HtmlChecklistItem>().FirstOrDefault() is { } previousItem)
+            previousItem.GameName = GameNameBox.Text;
         if (ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
+        GameNameBox.Text = item.GameName ?? string.Empty;
         UpdateTaskStartAvailability();
         MarkSessionChanged();
         await LoadChecklistItemAsync(item);
+    }
+
+    private void GameName_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (_isApplyingSession) return;
+        if (ChecklistList.SelectedItem is HtmlChecklistItem item) item.GameName = GameNameBox.Text;
+        MarkSessionChanged();
     }
 
     private void StartTask_Click(object sender, RoutedEventArgs e)
@@ -735,7 +746,10 @@ public partial class MainWindow : Window
             foreach (var savedItem in session.Items.Where(item => !string.IsNullOrWhiteSpace(item.Path)))
             {
                 var item = new HtmlChecklistItem(savedItem.Path);
-                item.RestoreState(savedItem.TaskStartedAt, savedItem.TaskEndedAt, savedItem.IsCompleted, savedItem.RecordedFilePath);
+                item.RestoreState(savedItem.TaskStartedAt, savedItem.TaskEndedAt, savedItem.IsCompleted,
+                    savedItem.RecordedFilePath, savedItem.SavedVideoCount, savedItem.VideoSaveFolderPath,
+                    savedItem.GameName ?? (string.Equals(savedItem.Path, session.SelectedHtmlPath, StringComparison.OrdinalIgnoreCase)
+                        ? session.GameName : null));
                 _checklist.Add(item);
             }
 
@@ -765,6 +779,9 @@ public partial class MainWindow : Window
         selectedItem ??= _checklist.FirstOrDefault(item => File.Exists(item.Path));
         _loadingChecklistItem = true;
         ChecklistList.SelectedItem = selectedItem;
+        _isApplyingSession = true;
+        GameNameBox.Text = selectedItem?.GameName ?? string.Empty;
+        _isApplyingSession = false;
         _loadingChecklistItem = false;
         UpdateTaskStartAvailability();
 
@@ -806,7 +823,10 @@ public partial class MainWindow : Window
                 TaskStartedAt = item.TaskStartedAt,
                 TaskEndedAt = item.TaskEndedAt,
                 IsCompleted = item.IsCompleted,
-                RecordedFilePath = item.RecordedFilePath
+                RecordedFilePath = item.RecordedFilePath,
+                SavedVideoCount = item.SavedVideoCount,
+                VideoSaveFolderPath = item.VideoSaveFolderPath,
+                GameName = item.GameName
             }).ToList()
         };
 
@@ -1008,6 +1028,15 @@ public partial class MainWindow : Window
     {
         if (_recorder is null)
         {
+            if (string.IsNullOrWhiteSpace(GameNameBox.Text))
+            {
+                MessageBox.Show(this, "Enter the game name before recording.", "Game name required",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                GameNameBox.Focus();
+                return;
+            }
+            _recordingGameName = GameNameBox.Text.Trim();
+            GameNameBox.IsEnabled = false;
             try
             {
                 if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
@@ -1049,6 +1078,8 @@ public partial class MainWindow : Window
                 _recorder?.Dispose();
                 _recorder = null;
                 _recordingChecklistItem = null;
+                _recordingGameName = null;
+                GameNameBox.IsEnabled = true;
                 OpenButton.IsEnabled = true;
                 RefreshHtmlButton.IsEnabled = true;
                 OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
@@ -1070,6 +1101,27 @@ public partial class MainWindow : Window
                 "PlayableShowcase");
             Directory.CreateDirectory(videosFolder);
             var lastSaveFolder = GetLastVideoSaveFolder();
+            var saveFolder = _recordingChecklistItem?.VideoSaveFolderPath;
+            if (string.IsNullOrWhiteSpace(saveFolder) || !Directory.Exists(saveFolder))
+            {
+                saveFolder = videosFolder;
+                if (_recordingChecklistItem is not null)
+                {
+                    var htmlFolderName = BuildVideoFolderName(_recordingChecklistItem.Path, _recordingGameName ?? GameNameBox.Text);
+                    var folderDialog = new OpenFolderDialog
+                    {
+                        Title = $"Choose a parent folder for {htmlFolderName}",
+                        InitialDirectory = Directory.Exists(lastSaveFolder) ? lastSaveFolder : videosFolder
+                    };
+                    var parentFolder = folderDialog.ShowDialog(this) == true
+                        ? folderDialog.FolderName
+                        : videosFolder;
+                    saveFolder = Path.Combine(parentFolder, htmlFolderName);
+                    Directory.CreateDirectory(saveFolder);
+                    _recordingChecklistItem.SetVideoSaveFolder(saveFolder);
+                    MarkSessionChanged();
+                }
+            }
             var fileName = BuildRecordingFileName();
             var dialog = new SaveFileDialog
             {
@@ -1078,12 +1130,12 @@ public partial class MainWindow : Window
                 DefaultExt = ".mp4",
                 AddExtension = true,
                 OverwritePrompt = true,
-                InitialDirectory = Directory.Exists(lastSaveFolder) ? lastSaveFolder : videosFolder,
+                InitialDirectory = saveFolder,
                 FileName = fileName
             };
             SetBusy(null);
             var choseSaveLocation = dialog.ShowDialog(this) == true;
-            var destination = choseSaveLocation ? dialog.FileName : GetAvailablePath(videosFolder, fileName);
+            var destination = choseSaveLocation ? dialog.FileName : GetAvailablePath(saveFolder, fileName);
             SetBusy("Saving MP4...");
             await Dispatcher.Yield(DispatcherPriority.Render);
             if (string.Equals(Path.GetPathRoot(completedFile), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase))
@@ -1093,7 +1145,7 @@ public partial class MainWindow : Window
                 File.Copy(completedFile, destination, overwrite: true);
                 File.Delete(completedFile);
             }
-            if (choseSaveLocation) SaveLastVideoSaveFolder(Path.GetDirectoryName(destination)!);
+            SaveLastVideoSaveFolder(Path.GetDirectoryName(destination)!);
             _recorder.CleanupTemporaryFiles();
             if (_recordingChecklistItem is not null)
             {
@@ -1113,6 +1165,8 @@ public partial class MainWindow : Window
             _recorder?.Dispose();
             _recorder = null;
             _recordingChecklistItem = null;
+            _recordingGameName = null;
+            GameNameBox.IsEnabled = true;
             if (_surface is not null) await _surface.SetFrameRateAsync(30);
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
@@ -1146,6 +1200,8 @@ public partial class MainWindow : Window
             _recorder?.Dispose();
             _recorder = null;
             _recordingChecklistItem = null;
+            _recordingGameName = null;
+            GameNameBox.IsEnabled = true;
             if (_surface is not null) await _surface.SetFrameRateAsync(30);
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
@@ -1258,7 +1314,7 @@ public partial class MainWindow : Window
 
     private string BuildRecordingFileName()
     {
-        var gameName = new string(GameNameBox.Text
+        var gameName = new string((_recordingGameName ?? GameNameBox.Text)
             .Where(char.IsLetterOrDigit)
             .Select(char.ToLowerInvariant)
             .ToArray());
@@ -1276,6 +1332,17 @@ public partial class MainWindow : Window
             _ => string.Empty
         };
         return $"{gameName}_{recordingDate:MMddyyyy}_{iterationText}{outcomeSuffix}.mp4";
+    }
+
+    private static string BuildVideoFolderName(string htmlPath, string gameName)
+    {
+        var htmlName = Path.GetFileNameWithoutExtension(htmlPath);
+        var gameNamePart = new string(gameName
+            .Where(char.IsLetterOrDigit)
+            .Select(char.ToLowerInvariant)
+            .ToArray());
+        if (string.IsNullOrWhiteSpace(gameNamePart)) gameNamePart = "game";
+        return $"{htmlName}-{gameNamePart}";
     }
     private static string GetAvailablePath(string folder, string fileName)
     {

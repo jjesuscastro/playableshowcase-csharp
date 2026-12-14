@@ -20,4 +20,7 @@ public sealed class RecordingSessionItem
     public DateTime? TaskEndedAt { get; set; }
     public bool IsCompleted { get; set; }
     public string? RecordedFilePath { get; set; }
+    public int SavedVideoCount { get; set; }
+    public string? VideoSaveFolderPath { get; set; }
+    public string? GameName { get; set; }
 }

@@ -133,7 +133,7 @@
               <Button x:Name="RecordButton" Content="Record" Click="Record_Click" Style="{StaticResource PrimaryButtonStyle}" Padding="15,8" />
             </StackPanel>
             <TextBlock Text="RECORDING DETAILS" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,12" />
-            <TextBlock Text="Game name" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5" />
+            <TextBlock Text="Game name (required)" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5" />
             <TextBox x:Name="GameNameBox" Height="34" Padding="9,6" Background="#FF11141C" Foreground="#FFF2F3F7" BorderBrush="#FF343947" BorderThickness="1" FontSize="12" Margin="0,0,0,13" />
             <TextBlock Text="Iteration number" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5" />
             <TextBox x:Name="IterationBox" Text="01" Height="34" Padding="9,6" Background="#FF11141C" Foreground="#FFF2F3F7" BorderBrush="#FF343947" BorderThickness="1" FontSize="12" Margin="0,0,0,13" />

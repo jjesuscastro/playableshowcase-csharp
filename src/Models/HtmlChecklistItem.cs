@@ -7,10 +7,18 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
     private DateTime? _taskStartedAt;
     private DateTime? _taskEndedAt;
     private string? _recordedFilePath;
+    private string? _videoSaveFolderPath;
+    private string? _gameName;
+    private int _savedVideoCount;
     private bool _canStartAnotherTask = true;
     private bool _isCurrentHtml;
     public string Path { get; }
     public string DisplayName => System.IO.Path.GetFileName(Path);
+    public string? GameName
+    {
+        get => _gameName;
+        set => _gameName = value;
+    }
     public DateTime? TaskStartedAt
     {
         get => _taskStartedAt;
@@ -69,19 +77,42 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
         private set => _recordedFilePath = value;
     }
 
-    public void RestoreState(DateTime? taskStartedAt, DateTime? taskEndedAt, bool isCompleted, string? recordedFilePath)
+    public string? VideoSaveFolderPath => _videoSaveFolderPath;
+    public int SavedVideoCount
+    {
+        get => _savedVideoCount;
+        private set
+        {
+            if (_savedVideoCount == value) return;
+            _savedVideoCount = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(StatusText));
+        }
+    }
+
+    public void RestoreState(DateTime? taskStartedAt, DateTime? taskEndedAt, bool isCompleted, string? recordedFilePath,
+        int savedVideoCount = 0, string? videoSaveFolderPath = null, string? gameName = null)
     {
         TaskStartedAt = taskStartedAt;
         TaskEndedAt = taskEndedAt;
         IsCompleted = isCompleted;
         RecordedFilePath = recordedFilePath;
+        SavedVideoCount = savedVideoCount > 0 ? savedVideoCount : isCompleted && recordedFilePath is not null ? 1 : 0;
+        _videoSaveFolderPath = string.IsNullOrWhiteSpace(videoSaveFolderPath)
+            ? recordedFilePath is null ? null : System.IO.Path.GetDirectoryName(recordedFilePath)
+            : videoSaveFolderPath;
+        GameName = gameName;
     }
 
     public void MarkRecorded(string path)
     {
         RecordedFilePath = path;
+        _videoSaveFolderPath = System.IO.Path.GetDirectoryName(path);
+        SavedVideoCount++;
         IsCompleted = true;
     }
+
+    public void SetVideoSaveFolder(string path) => _videoSaveFolderPath = path;
 
     public void StartTask(DateTime time)
     {
@@ -107,11 +138,12 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             if (TaskStartedAt is DateTime started)
             {
                 var startText = FormatTaskTimestamp(started);
-                return TaskEndedAt is DateTime ended
+                var taskText = TaskEndedAt is DateTime ended
                     ? $"{startText} - {FormatTaskTimestamp(ended)}"
                     : startText;
+                return SavedVideoCount > 0 ? $"{taskText} · {SavedVideoCount} video(s)" : taskText;
             }
-            return IsCompleted ? "Recorded" : "To do";
+            return SavedVideoCount > 0 ? $"{SavedVideoCount} video(s) saved" : IsCompleted ? "Recorded" : "To do";
         }
     }
 
