@@ -676,7 +676,12 @@ public partial class MainWindow : Window
             GameNameBox.Text = session.GameName ?? string.Empty;
             IterationBox.Text = string.IsNullOrWhiteSpace(session.Iteration) ? "01" : session.Iteration;
             RecordingDatePicker.SelectedDate = session.RecordingDate == default ? DateTime.Today : session.RecordingDate;
-            OutcomeBox.SelectedIndex = session.OutcomeCode == "02" ? 1 : 0;
+            OutcomeBox.SelectedIndex = session.OutcomeCode switch
+            {
+                "02" => 1,
+                "00" => 2,
+                _ => 0
+            };
             FrameRateBox.SelectedIndex = session.FrameRate == 30 ? 0 : 1;
             _sessionFilePath = dialog.FileName;
             UpdateChecklistProgress();
@@ -1174,7 +1179,13 @@ public partial class MainWindow : Window
         var iterationText = iteration.ToString("D2", System.Globalization.CultureInfo.InvariantCulture);
         var recordingDate = RecordingDatePicker.SelectedDate ?? DateTime.Today;
         var outcomeCode = (OutcomeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "01";
-        return $"{gameName}_{iterationText}_{recordingDate:MMddyyyy}_{outcomeCode}.mp4";
+        var outcomeSuffix = outcomeCode switch
+        {
+            "01" => "_win",
+            "02" => "_fail",
+            _ => string.Empty
+        };
+        return $"{gameName}_{recordingDate:MMddyyyy}_{iterationText}{outcomeSuffix}.mp4";
     }
     private static string GetAvailablePath(string folder, string fileName)
     {

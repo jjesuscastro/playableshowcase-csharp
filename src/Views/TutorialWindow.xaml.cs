@@ -148,7 +148,7 @@ public partial class TutorialWindow : Window
                     DrawText(dc, "Save completed recording", 262, 167, 13, Color.FromRgb(242, 243, 247), true);
                     DrawText(dc, "File name:", 262, 204, 10, Color.FromRgb(146, 153, 170));
                     DrawRounded(dc, new Rect(262, 222, 290, 28), Color.FromRgb(17, 20, 28), Color.FromRgb(52, 57, 71), 1, 4);
-                    DrawText(dc, "MyPlayable_01_Win.mp4", 270, 228, 10, Color.FromRgb(217, 219, 227));
+                    DrawText(dc, "myplayable_mmddyyyy_01_win.mp4", 270, 228, 10, Color.FromRgb(217, 219, 227));
                     DrawButton(dc, "Save", new Rect(475, 265, 76, 27), Color.FromRgb(128, 104, 248));
                     break;
                 case 5:

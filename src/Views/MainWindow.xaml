@@ -124,7 +124,7 @@
             <DatePicker x:Name="RecordingDatePicker" SelectedDateFormat="Short" Height="34" Margin="0,0,0,13" PreviewMouseLeftButtonDown="RecordingDatePicker_PreviewMouseLeftButtonDown" />
             <TextBlock Text="Outcome" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5" />
             <ComboBox x:Name="OutcomeBox" SelectedIndex="0" Height="34" Margin="0,0,0,18">
-              <ComboBoxItem Content="Win" Tag="01"/><ComboBoxItem Content="Lose" Tag="02"/>
+              <ComboBoxItem Content="Win" Tag="01"/><ComboBoxItem Content="Lose" Tag="02"/><ComboBoxItem Content="None" Tag="00"/>
             </ComboBox>
             <Border Height="1" Background="{StaticResource StrokeBrush}" Margin="0,0,0,14" />
             <TextBlock Text="Playback" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,10" />
