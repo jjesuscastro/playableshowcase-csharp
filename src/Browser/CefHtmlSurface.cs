@@ -14,6 +14,9 @@ internal sealed class CefHtmlSurface : IDisposable
 {
     public const int Width = 1080;
     public const int Height = 1920;
+    public const int ViewportWidth = 360;
+    public const int ViewportHeight = 640;
+    public const float DeviceScaleFactor = 3;
     private const int FrameByteCount = Width * Height * 4;
     private readonly object _frameLock = new();
     private SharedVideoFrame? _latestFrame;
@@ -36,8 +39,8 @@ internal sealed class CefHtmlSurface : IDisposable
         _browser.RequestHandler = new MainFrameNavigationBlocker(_navigationGuard);
         _navigationGuard.Blocked += (kind, url) => NavigationBlocked?.Invoke(kind, url);
         _browser.JavascriptObjectRepository.Register("playableRecorder", new NavigationToastBridge(_navigationGuard.NotifyBlocked), BindingOptions.DefaultBinder);
-        _browser.Size = new System.Drawing.Size(Width, Height);
-        _browser.DeviceScaleFactor = 1;
+        _browser.Size = new System.Drawing.Size(ViewportWidth, ViewportHeight);
+        _browser.DeviceScaleFactor = DeviceScaleFactor;
         _browser.BrowserInitialized += (_, _) => _browserInitialized.TrySetResult();
         _browser.Paint += OnPaint;
         _browser.CreateBrowser();
@@ -142,7 +145,7 @@ internal sealed class CefHtmlSurface : IDisposable
     public void SendMouseLeave()
     {
         if (_browser.IsBrowserInitialized)
-            _browser.GetBrowser().GetHost().SendMouseMoveEvent(Width, Height, true, CefEventFlags.None);
+            _browser.GetBrowser().GetHost().SendMouseMoveEvent(ViewportWidth, ViewportHeight, true, CefEventFlags.None);
     }
 
     public void SendMouseButton(int x, int y, MouseButtonType button, bool released, int clickCount, CefEventFlags modifiers)
@@ -337,15 +340,44 @@ internal sealed class CefHtmlSurface : IDisposable
                   }
                 });
               };
-              const missingMraid = {
+              // Playables expect their host to provide mraid.js; emulate its API for local preview.
+              const missingMraid = new Proxy({
                 getState() { return 'default'; },
+                getVersion() { return '2.0'; },
+                getPlacementType() { return 'inline'; },
                 isViewable() { return true; },
+                getMaxSize() { return { width: window.innerWidth, height: window.innerHeight }; },
+                getScreenSize() { return { width: window.innerWidth, height: window.innerHeight }; },
+                getCurrentPosition() { return { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }; },
+                getDefaultPosition() { return { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }; },
+                getExpandProperties() { return { width: window.innerWidth, height: window.innerHeight, useCustomClose: false, isModal: false }; },
+                getResizeProperties() { return { width: window.innerWidth, height: window.innerHeight, offsetX: 0, offsetY: 0, customClosePosition: 'top-right', allowOffscreen: true }; },
+                getAudioVolume() { return 1; },
+                getVolume() { return 1; },
+                supports() { return false; },
                 addEventListener() {},
                 removeEventListener() {},
+                close() {},
+                createCalendarEvent() {},
+                playVideo() {},
+                resize() {},
+                setExpandProperties() {},
+                setResizeProperties() {},
+                storePicture() {},
+                useCustomClose() {},
+                openStoreURL(url) {
+                  notify('MRAID CTA', url);
+                },
                 open(url) {
                   notify('MRAID CTA', url);
                 }
-              };
+              }, {
+                get(target, property, receiver) {
+                  if (Reflect.has(target, property)) return Reflect.get(target, property, receiver);
+                  if (typeof property === 'string' && property !== 'then') return () => undefined;
+                  return undefined;
+                }
+              });
               let mraidValue = wrapMraid(window.mraid) || missingMraid;
               try {
                 Object.defineProperty(window, 'mraid', {

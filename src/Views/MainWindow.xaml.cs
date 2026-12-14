@@ -1144,8 +1144,8 @@ public partial class MainWindow : Window
         var width = Math.Max(1, BrowserPreview.ActualWidth);
         var height = Math.Max(1, BrowserPreview.ActualHeight);
         return (
-            Math.Clamp((int)(point.X / width * CefHtmlSurface.Width), 0, CefHtmlSurface.Width - 1),
-            Math.Clamp((int)(point.Y / height * CefHtmlSurface.Height), 0, CefHtmlSurface.Height - 1));
+            Math.Clamp((int)(point.X / width * CefHtmlSurface.ViewportWidth), 0, CefHtmlSurface.ViewportWidth - 1),
+            Math.Clamp((int)(point.Y / height * CefHtmlSurface.ViewportHeight), 0, CefHtmlSurface.ViewportHeight - 1));
     }
 
     private static CefEventFlags GetModifiers()

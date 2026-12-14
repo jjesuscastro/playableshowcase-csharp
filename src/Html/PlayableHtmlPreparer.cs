@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Text;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -8,10 +9,14 @@ namespace PlayableRecorder;
 
 internal sealed class PlayableHtmlPreparer
 {
-    private const int ConversionVersion = 2;
+    private const int ConversionVersion = 4;
     private static readonly Regex EmbeddedMp4 = new(
         "data:(?<kind>audio|video)/mp4;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RemoteMp4Source = new(
+        "(?<prefix><(?:video|source)\\b[^>]*?\\bsrc\\s*=\\s*[\"'])(?<url>https?://[^\"'\\s<>]+\\.mp4(?:\\?[^\"'\\s<>]*)?)(?<suffix>[\"'])",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly HttpClient RemoteMediaClient = new();
     private static readonly Regex Base122Payload = new(
         @"(?<before>const source="")(?<payload>.*?)"";\s*const expectedLength=(?<length>\d+);",
         RegexOptions.Singleline | RegexOptions.Compiled);
@@ -65,6 +70,7 @@ internal sealed class PlayableHtmlPreparer
 
     private static async Task<(string Html, bool Changed)> RewriteEmbeddedMediaAsync(string html, Action? preparingVideo)
     {
+        var changed = false;
         var mediaMatches = EmbeddedMp4.Matches(html);
         if (mediaMatches.Count > 0)
         {
@@ -81,11 +87,41 @@ internal sealed class PlayableHtmlPreparer
                 position = match.Index + match.Length;
             }
             output.Append(html, position, html.Length - position);
-            return (output.ToString(), true);
+            html = output.ToString();
+            changed = true;
+        }
+
+        var remoteMatches = RemoteMp4Source.Matches(html);
+        if (remoteMatches.Count > 0)
+        {
+            preparingVideo?.Invoke();
+            var convertedVideos = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var output = new StringBuilder(html.Length);
+            var position = 0;
+            foreach (Match match in remoteMatches)
+            {
+                output.Append(html, position, match.Index - position);
+                var url = match.Groups["url"].Value;
+                if (!convertedVideos.TryGetValue(url, out var dataUrl))
+                {
+                    var source = await RemoteMediaClient.GetByteArrayAsync(url);
+                    var converted = await ConvertToWebMAsync(source, maxVideoWidth: 720);
+                    dataUrl = "data:video/webm;base64," + Convert.ToBase64String(converted);
+                    convertedVideos.Add(url, dataUrl);
+                }
+
+                output.Append(match.Groups["prefix"].Value)
+                    .Append(dataUrl)
+                    .Append(match.Groups["suffix"].Value);
+                position = match.Index + match.Length;
+            }
+            output.Append(html, position, html.Length - position);
+            html = output.ToString();
+            changed = true;
         }
 
         var payload = Base122Payload.Match(html);
-        if (!payload.Success) return (html, false);
+        if (!payload.Success) return (html, changed);
         var expectedLength = int.Parse(payload.Groups["length"].Value, System.Globalization.CultureInfo.InvariantCulture);
         var packed = DecodeBase122(payload.Groups["payload"].Value, expectedLength);
         byte[] inflated;
@@ -99,7 +135,7 @@ internal sealed class PlayableHtmlPreparer
 
         var innerHtml = Encoding.UTF8.GetString(inflated);
         var inner = await RewriteEmbeddedMediaAsync(innerHtml, preparingVideo);
-        if (!inner.Changed) return (html, false);
+        if (!inner.Changed) return (html, changed);
         var newBytes = Encoding.UTF8.GetBytes(inner.Html);
         using var packedOutput = new MemoryStream();
         using (var deflate = new System.IO.Compression.DeflateStream(packedOutput, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
@@ -205,7 +241,7 @@ internal sealed class PlayableHtmlPreparer
         }
     }
 
-    private static async Task<byte[]> ConvertToWebMAsync(byte[] input, bool audioOnly = false)
+    private static async Task<byte[]> ConvertToWebMAsync(byte[] input, bool audioOnly = false, int? maxVideoWidth = null)
     {
         var ffmpeg = Path.Combine(AppContext.BaseDirectory, "ffmpeg", "win-x64", "ffmpeg.exe");
         if (!File.Exists(ffmpeg)) throw new FileNotFoundException("FFmpeg is required to prepare embedded MP4 video.", ffmpeg);
@@ -217,9 +253,19 @@ internal sealed class PlayableHtmlPreparer
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        var arguments = audioOnly
-            ? new[] { "-hide_banner", "-loglevel", "error", "-i", "{input}", "-map", "0:a:0", "-vn", "-c:a", "libopus", "-b:a", "96k", "-f", "webm", "pipe:1" }
-            : new[] { "-hide_banner", "-loglevel", "error", "-i", "{input}", "-map", "0:v:0", "-map", "0:a?", "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-crf", "28", "-b:v", "1M", "-c:a", "libopus", "-b:a", "96k", "-f", "webm", "pipe:1" };
+        var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-i", "{input}" };
+        if (audioOnly)
+        {
+            arguments.AddRange(["-map", "0:a:0", "-vn", "-c:a", "libopus", "-b:a", "96k"]);
+        }
+        else
+        {
+            arguments.AddRange(["-map", "0:v:0", "-map", "0:a?"]);
+            if (maxVideoWidth is int width)
+                arguments.AddRange(["-vf", $"scale=w='min({width},iw)':h=-2:flags=fast_bilinear,setsar=1"]);
+            arguments.AddRange(["-fps_mode", "passthrough", "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-crf", "28", "-b:v", "1M", "-c:a", "libopus", "-b:a", "96k"]);
+        }
+        arguments.AddRange(["-f", "webm", "pipe:1"]);
         var tempDirectory = Path.Combine(Path.GetTempPath(), "PlayableRecorder", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDirectory);
         var inputPath = Path.Combine(tempDirectory, "embedded.mp4");
