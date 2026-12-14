@@ -9,12 +9,15 @@ namespace PlayableRecorder;
 
 internal sealed class PlayableHtmlPreparer
 {
-    private const int ConversionVersion = 5;
+    private const int ConversionVersion = 6;
     private static readonly Regex EmbeddedMp4 = new(
         "data:(?<kind>audio|video)/mp4;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Mp4Variable = new(
         "\\b(?:var|let|const)\\s+B64\\s*=\\s*\"(?<data>[A-Za-z0-9+/=\\r\\n]+)\"",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex EmbeddedMpegAudio = new(
+        "data:audio/mpeg;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RemoteMp4Source = new(
         "(?<prefix><(?:video|source)\\b[^>]*?\\bsrc\\s*=\\s*[\"'])(?<url>https?://[^\"'\\s<>]+\\.mp4(?:\\?[^\"'\\s<>]*)?)(?<suffix>[\"'])",
@@ -74,6 +77,31 @@ internal sealed class PlayableHtmlPreparer
     private static async Task<(string Html, bool Changed)> RewriteEmbeddedMediaAsync(string html, Action? preparingVideo)
     {
         var changed = false;
+        var mpegAudioMatches = EmbeddedMpegAudio.Matches(html);
+        if (mpegAudioMatches.Count > 0)
+        {
+            StringBuilder? output = null;
+            var position = 0;
+            foreach (Match match in mpegAudioMatches)
+            {
+                var source = Convert.FromBase64String(match.Groups["data"].Value);
+                if (!IsAdtsAac(source)) continue;
+
+                preparingVideo?.Invoke();
+                output ??= new StringBuilder(html.Length);
+                output.Append(html, position, match.Index - position)
+                    .Append("data:audio/webm;base64,")
+                    .Append(Convert.ToBase64String(await ConvertToWebMAsync(source, audioOnly: true)));
+                position = match.Index + match.Length;
+                changed = true;
+            }
+            if (output is not null)
+            {
+                output.Append(html, position, html.Length - position);
+                html = output.ToString();
+            }
+        }
+
         if (html.Contains("b64ToBlobUrl(B64, \"video/mp4\")", StringComparison.OrdinalIgnoreCase))
         {
             var variableMatch = Mp4Variable.Match(html);
@@ -163,6 +191,9 @@ internal sealed class PlayableHtmlPreparer
         var replacement = $"{payload.Groups["before"].Value}{encoded}\";const expectedLength={newBytes.Length};";
         return (html[..payload.Index] + replacement + html[(payload.Index + payload.Length)..], true);
     }
+
+    private static bool IsAdtsAac(byte[] data) =>
+        data.Length >= 7 && data[0] == 0xFF && (data[1] & 0xF6) == 0xF0;
 
     private static byte[] DecodeBase122(string source, int expectedLength)
     {
