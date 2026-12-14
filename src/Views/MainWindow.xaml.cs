@@ -10,6 +10,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Text.Json;
@@ -28,6 +29,8 @@ public partial class MainWindow : Window
     private readonly WriteableBitmap _previewBitmap = new(CefHtmlSurface.Width, CefHtmlSurface.Height, 96, 96, PixelFormats.Bgra32, null);
     private DispatcherTimer? _previewTimer;
     private DispatcherTimer? _toastTimer;
+    private DispatcherTimer? _previewCtaBannerTimer;
+    private int _previewCtaBannerGeneration;
     private bool _cefStarted;
     private bool _isMuted;
     private DateTime _recordingStartedAt;
@@ -217,6 +220,12 @@ public partial class MainWindow : Window
 
     private void ShowBlockedToast(string kind, string url)
     {
+        if (kind is "MRAID CTA" or "Popup" or "Link")
+        {
+            Dispatcher.BeginInvoke(() => ShowPreviewCtaBanner(url));
+            return;
+        }
+
         Dispatcher.BeginInvoke(() =>
         {
             var destination = string.Empty;
@@ -230,6 +239,62 @@ public partial class MainWindow : Window
                 ? $"{kind} blocked"
                 : $"{kind} blocked · {destination}");
         });
+    }
+
+    private void ShowPreviewCtaBanner(string url)
+    {
+        _previewCtaBannerTimer?.Stop();
+        var generation = ++_previewCtaBannerGeneration;
+        PreviewCtaBannerTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        PreviewCtaBanner.BeginAnimation(OpacityProperty, null);
+
+        var destination = string.Empty;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            destination = uri.IsAbsoluteUri && !string.IsNullOrWhiteSpace(uri.Host) ? uri.Host : uri.Scheme;
+        else if (!string.IsNullOrWhiteSpace(url))
+            destination = url;
+        PreviewCtaBannerDestination.Text = destination;
+        PreviewCtaBannerDestination.Visibility = string.IsNullOrWhiteSpace(destination)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        PreviewCtaBanner.Visibility = Visibility.Visible;
+        PreviewCtaBanner.Opacity = 0;
+        PreviewCtaBannerTransform.Y = -64;
+        PreviewCtaBannerTransform.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(-64, 0, TimeSpan.FromMilliseconds(280))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+        PreviewCtaBanner.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
+
+        _previewCtaBannerTimer ??= new DispatcherTimer();
+        _previewCtaBannerTimer.Interval = TimeSpan.FromSeconds(2.8);
+        _previewCtaBannerTimer.Stop();
+        _previewCtaBannerTimer.Tick -= PreviewCtaBannerTimer_Tick;
+        _previewCtaBannerTimer.Tick += PreviewCtaBannerTimer_Tick;
+        _previewCtaBannerTimer.Start();
+    }
+
+    private void PreviewCtaBannerTimer_Tick(object? sender, EventArgs e)
+    {
+        _previewCtaBannerTimer?.Stop();
+        var generation = ++_previewCtaBannerGeneration;
+        PreviewCtaBannerTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        PreviewCtaBanner.BeginAnimation(OpacityProperty, null);
+        PreviewCtaBannerTransform.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(0, -64, TimeSpan.FromMilliseconds(200))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            });
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(180));
+        fade.Completed += (_, _) =>
+        {
+            if (generation == _previewCtaBannerGeneration)
+                PreviewCtaBanner.Visibility = Visibility.Collapsed;
+        };
+        PreviewCtaBanner.BeginAnimation(OpacityProperty, fade);
     }
 
     private void ShowToast(string message, bool warning = false, int durationSeconds = 6)

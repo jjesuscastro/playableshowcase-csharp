@@ -97,9 +97,26 @@
           </DockPanel>
           <Viewbox Grid.Row="1" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
             <Border x:Name="PreviewFrame" Width="382" Height="680" Background="#FF08090C" BorderBrush="#FF303544" BorderThickness="1" CornerRadius="9" ClipToBounds="True">
-              <Image x:Name="BrowserPreview" Stretch="Uniform" Focusable="True" SnapsToDevicePixels="True"
-                     MouseMove="BrowserPreview_MouseMove" MouseLeave="BrowserPreview_MouseLeave" MouseDown="BrowserPreview_MouseDown" MouseUp="BrowserPreview_MouseUp" LostMouseCapture="BrowserPreview_LostMouseCapture"
-                     MouseWheel="BrowserPreview_MouseWheel" PreviewKeyDown="BrowserPreview_PreviewKeyDown" PreviewKeyUp="BrowserPreview_PreviewKeyUp" TextInput="BrowserPreview_TextInput" />
+              <Grid>
+                <Image x:Name="BrowserPreview" Stretch="Uniform" Focusable="True" SnapsToDevicePixels="True"
+                       MouseMove="BrowserPreview_MouseMove" MouseLeave="BrowserPreview_MouseLeave" MouseDown="BrowserPreview_MouseDown" MouseUp="BrowserPreview_MouseUp" LostMouseCapture="BrowserPreview_LostMouseCapture"
+                       MouseWheel="BrowserPreview_MouseWheel" PreviewKeyDown="BrowserPreview_PreviewKeyDown" PreviewKeyUp="BrowserPreview_PreviewKeyUp" TextInput="BrowserPreview_TextInput" />
+                <Border x:Name="PreviewCtaBanner" HorizontalAlignment="Center" VerticalAlignment="Top"
+                        Margin="12,12,12,0" Padding="14,9" CornerRadius="9" Background="#F0202430"
+                        BorderBrush="#FF8B6BFF" BorderThickness="1" Visibility="Collapsed"
+                        Opacity="0" IsHitTestVisible="False" Panel.ZIndex="10"
+                        RenderTransformOrigin="0.5,0">
+                  <Border.RenderTransform>
+                    <TranslateTransform x:Name="PreviewCtaBannerTransform" Y="-64" />
+                  </Border.RenderTransform>
+                  <StackPanel>
+                    <TextBlock Text="CTA TRIGGERED" Foreground="White" FontWeight="Bold" FontSize="11"
+                               HorizontalAlignment="Center" />
+                    <TextBlock x:Name="PreviewCtaBannerDestination" Foreground="#FFB6BBD0" FontSize="9"
+                               HorizontalAlignment="Center" Margin="0,2,0,0" Visibility="Collapsed" />
+                  </StackPanel>
+                </Border>
+              </Grid>
             </Border>
           </Viewbox>
         </Grid>

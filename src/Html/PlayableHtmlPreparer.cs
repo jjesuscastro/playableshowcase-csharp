@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
@@ -9,7 +10,7 @@ namespace PlayableRecorder;
 
 internal sealed class PlayableHtmlPreparer
 {
-    private const int ConversionVersion = 7;
+    private const int ConversionVersion = 8;
     private static readonly Regex EmbeddedMp4 = new(
         "data:(?<kind>audio|video)/mp4;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -29,6 +30,9 @@ internal sealed class PlayableHtmlPreparer
     private static readonly Regex Base122Payload = new(
         @"(?<before>const source="")(?<payload>.*?)"";\s*const expectedLength=(?<length>\d+);",
         RegexOptions.Singleline | RegexOptions.Compiled);
+    private static readonly Regex PackagedPlayablePayload = new(
+        "(?<prefix><script\\s+id=[\"']playable-data[\"'][^>]*>)(?<data>[A-Za-z0-9+/=\\r\\n]+)(?<suffix></script>)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly int[] Base122Illegal = [0, 10, 13, 34, 38, 92];
 
     private string? _cachedPath;
@@ -179,28 +183,211 @@ internal sealed class PlayableHtmlPreparer
         }
 
         var payload = Base122Payload.Match(html);
-        if (!payload.Success) return (html, changed);
-        var expectedLength = int.Parse(payload.Groups["length"].Value, System.Globalization.CultureInfo.InvariantCulture);
-        var packed = DecodeBase122(payload.Groups["payload"].Value, expectedLength);
-        byte[] inflated;
-        using (var compressedStream = new MemoryStream(packed))
-        using (var deflate = new System.IO.Compression.DeflateStream(compressedStream, System.IO.Compression.CompressionMode.Decompress))
-        using (var output = new MemoryStream())
+        if (payload.Success)
         {
-            await deflate.CopyToAsync(output);
-            inflated = output.ToArray();
+            var expectedLength = int.Parse(payload.Groups["length"].Value, System.Globalization.CultureInfo.InvariantCulture);
+            var packed = DecodeBase122(payload.Groups["payload"].Value, expectedLength);
+            byte[] inflated;
+            using (var compressedStream = new MemoryStream(packed))
+            using (var deflate = new System.IO.Compression.DeflateStream(compressedStream, System.IO.Compression.CompressionMode.Decompress))
+            using (var output = new MemoryStream())
+            {
+                await deflate.CopyToAsync(output);
+                inflated = output.ToArray();
+            }
+
+            var innerHtml = Encoding.UTF8.GetString(inflated);
+            var inner = await RewriteEmbeddedMediaAsync(innerHtml, preparingVideo);
+            if (inner.Changed)
+            {
+                var newBytes = Encoding.UTF8.GetBytes(inner.Html);
+                using var packedOutput = new MemoryStream();
+                using (var deflate = new System.IO.Compression.DeflateStream(packedOutput, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+                    await deflate.WriteAsync(newBytes);
+                var encoded = EncodeBase122(packedOutput.ToArray());
+                var replacement = $"{payload.Groups["before"].Value}{encoded}\";const expectedLength={newBytes.Length};";
+                html = html[..payload.Index] + replacement + html[(payload.Index + payload.Length)..];
+                changed = true;
+            }
         }
 
-        var innerHtml = Encoding.UTF8.GetString(inflated);
-        var inner = await RewriteEmbeddedMediaAsync(innerHtml, preparingVideo);
-        if (!inner.Changed) return (html, changed);
-        var newBytes = Encoding.UTF8.GetBytes(inner.Html);
-        using var packedOutput = new MemoryStream();
-        using (var deflate = new System.IO.Compression.DeflateStream(packedOutput, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
-            await deflate.WriteAsync(newBytes);
-        var encoded = EncodeBase122(packedOutput.ToArray());
-        var replacement = $"{payload.Groups["before"].Value}{encoded}\";const expectedLength={newBytes.Length};";
-        return (html[..payload.Index] + replacement + html[(payload.Index + payload.Length)..], true);
+        var packaged = PackagedPlayablePayload.Match(html);
+        if (packaged.Success)
+        {
+            var rewritten = await RewritePackagedPlayableAsync(packaged.Groups["data"].Value);
+            if (rewritten is not null)
+            {
+                var replacement = packaged.Groups["prefix"].Value + rewritten + packaged.Groups["suffix"].Value;
+                html = html[..packaged.Index] + replacement + html[(packaged.Index + packaged.Length)..];
+                changed = true;
+            }
+        }
+
+        return (html, changed);
+    }
+
+    private static async Task<string?> RewritePackagedPlayableAsync(string encodedArchive)
+    {
+        byte[] zipped;
+        try
+        {
+            var gzipBytes = Convert.FromBase64String(encodedArchive);
+            using var input = new MemoryStream(gzipBytes);
+            using var gzip = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress);
+            using var output = new MemoryStream();
+            await gzip.CopyToAsync(output);
+            zipped = output.ToArray();
+        }
+        catch (InvalidDataException) { return null; }
+        catch (FormatException) { return null; }
+
+        if (zipped.Length < 4 || zipped[0] != 0x50 || zipped[1] != 0x4b) return null;
+        using var zipStream = new MemoryStream(zipped);
+        System.IO.Compression.ZipArchive archive;
+        try { archive = new System.IO.Compression.ZipArchive(zipStream, System.IO.Compression.ZipArchiveMode.Read); }
+        catch (InvalidDataException) { return null; }
+        using (archive)
+        {
+        var manifestEntry = archive.GetEntry("manifest.json");
+        if (manifestEntry is null || archive.GetEntry("index.html") is null) return null;
+
+        JsonArray? manifest;
+        try
+        {
+            using var manifestStream = manifestEntry.Open();
+            manifest = await JsonNode.ParseAsync(manifestStream) as JsonArray;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+        if (manifest is null) return null;
+
+        var replacements = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var changed = false;
+        foreach (var item in manifest)
+        {
+            var path = (string?)item?["path"];
+            var header = (string?)item?["header"];
+            if (path is null || header is null ||
+                !(header.StartsWith("data:audio/mp4;base64,", StringComparison.OrdinalIgnoreCase) ||
+                  header.StartsWith("data:video/mp4;base64,", StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            var entry = archive.GetEntry(path);
+            if (entry is null) continue;
+            byte[] source;
+            using (var entryStream = entry.Open())
+            using (var sourceStream = new MemoryStream())
+            {
+                await entryStream.CopyToAsync(sourceStream);
+                source = sourceStream.ToArray();
+            }
+
+            var audio = header.StartsWith("data:audio/", StringComparison.OrdinalIgnoreCase);
+            replacements[path] = await ConvertToWebMAsync(source, audioOnly: audio, maxVideoWidth: audio ? null : 720);
+            item!["header"] = audio ? "data:audio/webm;base64," : "data:video/webm;base64,";
+            changed = true;
+        }
+
+        if (!changed) return null;
+        replacements["manifest.json"] = Encoding.UTF8.GetBytes(manifest.ToJsonString());
+
+        var entries = new List<StoredZipEntry>(archive.Entries.Count);
+        foreach (var entry in archive.Entries)
+        {
+            if (!replacements.TryGetValue(entry.FullName, out var data))
+            {
+                using var entryStream = entry.Open();
+                using var dataStream = new MemoryStream();
+                await entryStream.CopyToAsync(dataStream);
+                data = dataStream.ToArray();
+            }
+            entries.Add(new StoredZipEntry(entry.FullName, data));
+        }
+
+        var rebuilt = WriteStoredZip(entries);
+        using var compressed = new MemoryStream();
+        using (var gzip = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+            await gzip.WriteAsync(rebuilt);
+        return Convert.ToBase64String(compressed.ToArray());
+        }
+    }
+
+    private sealed record StoredZipEntry(string Name, byte[] Data);
+    private sealed record StoredZipCentralEntry(byte[] NameBytes, uint Crc, uint Size, uint Offset);
+
+    private static byte[] WriteStoredZip(IReadOnlyList<StoredZipEntry> entries)
+    {
+        using var output = new MemoryStream();
+        using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
+        var central = new List<StoredZipCentralEntry>(entries.Count);
+        const ushort utf8Flag = 0x0800;
+        foreach (var entry in entries)
+        {
+            var name = Encoding.UTF8.GetBytes(entry.Name);
+            var size = checked((uint)entry.Data.Length);
+            var crc = ComputeCrc32(entry.Data);
+            var offset = checked((uint)output.Position);
+            writer.Write(0x04034b50u);
+            writer.Write((ushort)20);
+            writer.Write(utf8Flag);
+            writer.Write((ushort)0);
+            writer.Write((ushort)0);
+            writer.Write((ushort)0);
+            writer.Write(crc);
+            writer.Write(size);
+            writer.Write(size);
+            writer.Write(checked((ushort)name.Length));
+            writer.Write((ushort)0);
+            writer.Write(name);
+            writer.Write(entry.Data);
+            central.Add(new StoredZipCentralEntry(name, crc, size, offset));
+        }
+
+        var centralOffset = checked((uint)output.Position);
+        foreach (var entry in central)
+        {
+            writer.Write(0x02014b50u);
+            writer.Write((ushort)20);
+            writer.Write((ushort)20);
+            writer.Write(utf8Flag);
+            writer.Write((ushort)0);
+            writer.Write((ushort)0);
+            writer.Write((ushort)0);
+            writer.Write(entry.Crc);
+            writer.Write(entry.Size);
+            writer.Write(entry.Size);
+            writer.Write(checked((ushort)entry.NameBytes.Length));
+            writer.Write((ushort)0);
+            writer.Write((ushort)0);
+            writer.Write((ushort)0);
+            writer.Write((ushort)0);
+            writer.Write(0u);
+            writer.Write(entry.Offset);
+            writer.Write(entry.NameBytes);
+        }
+
+        var centralSize = checked((uint)output.Position - centralOffset);
+        writer.Write(0x06054b50u);
+        writer.Write((ushort)0);
+        writer.Write((ushort)0);
+        writer.Write(checked((ushort)central.Count));
+        writer.Write(checked((ushort)central.Count));
+        writer.Write(centralSize);
+        writer.Write(centralOffset);
+        writer.Write((ushort)0);
+        writer.Flush();
+        return output.ToArray();
+    }
+
+    private static uint ComputeCrc32(byte[] data)
+    {
+        var crc = 0xffffffffu;
+        foreach (var value in data)
+        {
+            crc ^= value;
+            for (var bit = 0; bit < 8; bit++)
+                crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xedb88320u : 0u);
+        }
+        return ~crc;
     }
 
     private static bool IsAdtsAac(byte[] data) =>
