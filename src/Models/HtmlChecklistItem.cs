@@ -35,9 +35,11 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             OnPropertyChanged(nameof(CanStartTask));
             OnPropertyChanged(nameof(CanEndTask));
             OnPropertyChanged(nameof(StatusText));
+            OnPropertyChanged(nameof(StartTaskButtonText));
         }
     }
-    public bool CanStartTask => TaskStartedAt is null && TaskEndedAt is null && _canStartAnotherTask && _isCurrentHtml;
+    public bool CanStartTask => (TaskStartedAt is null || TaskEndedAt.HasValue) && _canStartAnotherTask && _isCurrentHtml;
+    public string StartTaskButtonText => TaskEndedAt.HasValue ? "Restart" : "Start";
     public bool CanStartAnotherTask
     {
         get => _canStartAnotherTask;
@@ -83,7 +85,9 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
 
     public void StartTask(DateTime time)
     {
-        if (CanStartTask) TaskStartedAt = time;
+        if (!CanStartTask) return;
+        TaskStartedAt = time;
+        TaskEndedAt = null;
     }
 
     public void EndTask(DateTime time)

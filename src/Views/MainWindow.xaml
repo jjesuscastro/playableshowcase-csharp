@@ -76,7 +76,7 @@
                     <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontSize="12" />
                     <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextMutedBrush}" FontSize="10" Margin="0,3,0,0" />
                   </StackPanel>
-                  <Button Grid.Column="1" Content="Start" Tag="{Binding}" Click="StartTask_Click" IsEnabled="{Binding CanStartTask}" Padding="4,3" Margin="3,0,0,0" FontSize="9" ToolTip="Start task timing" />
+                  <Button Grid.Column="1" Content="{Binding StartTaskButtonText}" Tag="{Binding}" Click="StartTask_Click" IsEnabled="{Binding CanStartTask}" Padding="4,3" Margin="3,0,0,0" FontSize="9" ToolTip="Start or restart task timing" />
                   <Button Grid.Column="2" Content="End" Tag="{Binding}" Click="EndTask_Click" IsEnabled="{Binding CanEndTask}" Padding="4,3" Margin="3,0,0,0" FontSize="9" ToolTip="End task timing" />
                   <Button Grid.Column="3" Content="&#x00D7;" Tag="{Binding}" Click="RemoveHtml_Click" Padding="5,3" Margin="3,0,0,0" FontSize="12" ToolTip="Remove from checklist" />
                 </Grid>
@@ -111,6 +111,8 @@
           <StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,22">
               <Button x:Name="OpenButton" Content="Add HTMLs" Click="OpenHtml_Click" Margin="0,0,8,0" />
+              <Button x:Name="CancelRecordingButton" Content="Discard" Click="CancelRecording_Click" Visibility="Collapsed"
+                      Padding="10,8" Margin="0,0,8,0" ToolTip="Stop and discard this recording" />
               <Button x:Name="RecordButton" Content="Record" Click="Record_Click" Style="{StaticResource PrimaryButtonStyle}" Padding="15,8" />
             </StackPanel>
             <TextBlock Text="RECORDING DETAILS" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,12" />

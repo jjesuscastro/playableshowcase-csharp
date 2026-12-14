@@ -955,8 +955,18 @@ public partial class MainWindow : Window
                     ?? throw new InvalidOperationException("The HTML surface has not rendered its first frame yet.");
                 SetBusy("Starting recording...");
                 _recorder = await Mp4Recorder.CreateAsync((uint)Environment.ProcessId, fps, firstFrame);
+                if (_recordingChecklistItem is { TaskStartedAt: null, TaskEndedAt: null } item)
+                {
+                    item.StartTask(_recordingStartedAt);
+                    if (item.TaskStartedAt.HasValue)
+                    {
+                        UpdateTaskStartAvailability();
+                        MarkSessionChanged();
+                    }
+                }
                 RecordButton.Content = "■  Stop";
                 RecordButton.Background = System.Windows.Media.Brushes.DarkRed;
+                CancelRecordingButton.Visibility = Visibility.Visible;
                 FooterLabel.Text = $"Recording · {fps} fps · native 1080 × 1920";
                 SetBusy(null);
             }
@@ -975,6 +985,7 @@ public partial class MainWindow : Window
         }
 
         RecordButton.IsEnabled = false;
+        CancelRecordingButton.Visibility = Visibility.Collapsed;
         try
         {
             SetBusy("Finalizing MP4...");
@@ -1034,6 +1045,40 @@ public partial class MainWindow : Window
             RecordButton.Content = "●  Record";
             RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
             RecordButton.IsEnabled = true;
+        }
+    }
+
+    private async void CancelRecording_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is null) return;
+        RecordButton.IsEnabled = false;
+        CancelRecordingButton.IsEnabled = false;
+        SetBusy("Discarding recording...");
+        try
+        {
+            await _recorder.CancelAsync();
+            _recorder.CleanupTemporaryFiles();
+            FooterLabel.Text = "Recording discarded";
+        }
+        catch (Exception ex)
+        {
+            FooterLabel.Text = "Could not discard recording";
+            MessageBox.Show(this, ex.Message, "Unable to cancel recording", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            SetBusy(null);
+            _recorder?.Dispose();
+            _recorder = null;
+            _recordingChecklistItem = null;
+            OpenButton.IsEnabled = true;
+            RefreshHtmlButton.IsEnabled = true;
+            OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
+            RecordButton.Content = "●  Record";
+            RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
+            RecordButton.IsEnabled = true;
+            CancelRecordingButton.Visibility = Visibility.Collapsed;
+            CancelRecordingButton.IsEnabled = true;
         }
     }
 
