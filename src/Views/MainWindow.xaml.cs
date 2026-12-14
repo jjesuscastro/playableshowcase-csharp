@@ -1067,8 +1067,9 @@ public partial class MainWindow : Window
             var completedFile = await _recorder.StopAsync();
             var videosFolder = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
-                "PlayableRecorder");
+                "PlayableShowcase");
             Directory.CreateDirectory(videosFolder);
+            var lastSaveFolder = GetLastVideoSaveFolder();
             var fileName = BuildRecordingFileName();
             var dialog = new SaveFileDialog
             {
@@ -1077,13 +1078,12 @@ public partial class MainWindow : Window
                 DefaultExt = ".mp4",
                 AddExtension = true,
                 OverwritePrompt = true,
-                InitialDirectory = videosFolder,
+                InitialDirectory = Directory.Exists(lastSaveFolder) ? lastSaveFolder : videosFolder,
                 FileName = fileName
             };
             SetBusy(null);
-            var destination = dialog.ShowDialog(this) == true
-                ? dialog.FileName
-                : GetAvailablePath(videosFolder, fileName);
+            var choseSaveLocation = dialog.ShowDialog(this) == true;
+            var destination = choseSaveLocation ? dialog.FileName : GetAvailablePath(videosFolder, fileName);
             SetBusy("Saving MP4...");
             await Dispatcher.Yield(DispatcherPriority.Render);
             if (string.Equals(Path.GetPathRoot(completedFile), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase))
@@ -1093,6 +1093,7 @@ public partial class MainWindow : Window
                 File.Copy(completedFile, destination, overwrite: true);
                 File.Delete(completedFile);
             }
+            if (choseSaveLocation) SaveLastVideoSaveFolder(Path.GetDirectoryName(destination)!);
             _recorder.CleanupTemporaryFiles();
             if (_recordingChecklistItem is not null)
             {
@@ -1287,6 +1288,34 @@ public partial class MainWindow : Window
             candidate = Path.Combine(folder, $"{name}-{suffix}{extension}");
             if (!File.Exists(candidate)) return candidate;
         }
+    }
+
+    private static string GetLastVideoSaveFolder()
+    {
+        try
+        {
+            var settingsPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PlayableRecorder", "last-video-save-folder.txt");
+            var folder = File.ReadAllText(settingsPath).Trim();
+            if (Directory.Exists(folder)) return folder;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "PlayableShowcase");
+    }
+
+    private static void SaveLastVideoSaveFolder(string folder)
+    {
+        try
+        {
+            var settingsDirectory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlayableRecorder");
+            Directory.CreateDirectory(settingsDirectory);
+            File.WriteAllText(Path.Combine(settingsDirectory, "last-video-save-folder.txt"), folder);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private const string DemoHtml = """
