@@ -98,7 +98,7 @@
           <Viewbox Grid.Row="1" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
             <Border x:Name="PreviewFrame" Width="382" Height="680" Background="#FF08090C" BorderBrush="#FF303544" BorderThickness="1" CornerRadius="9" ClipToBounds="True">
               <Image x:Name="BrowserPreview" Stretch="Uniform" Focusable="True" SnapsToDevicePixels="True"
-                     MouseMove="BrowserPreview_MouseMove" MouseLeave="BrowserPreview_MouseLeave" MouseDown="BrowserPreview_MouseDown" MouseUp="BrowserPreview_MouseUp"
+                     MouseMove="BrowserPreview_MouseMove" MouseLeave="BrowserPreview_MouseLeave" MouseDown="BrowserPreview_MouseDown" MouseUp="BrowserPreview_MouseUp" LostMouseCapture="BrowserPreview_LostMouseCapture"
                      MouseWheel="BrowserPreview_MouseWheel" PreviewKeyDown="BrowserPreview_PreviewKeyDown" PreviewKeyUp="BrowserPreview_PreviewKeyUp" TextInput="BrowserPreview_TextInput" />
             </Border>
           </Viewbox>

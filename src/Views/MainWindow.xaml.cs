@@ -22,6 +22,8 @@ public partial class MainWindow : Window
 {
     private string? _sourcePath;
     private Mp4Recorder? _recorder;
+    private bool _previewPointerCaptured;
+    private MouseButtonType _previewCapturedButton;
     private CefHtmlSurface? _surface;
     private readonly WriteableBitmap _previewBitmap = new(CefHtmlSurface.Width, CefHtmlSurface.Height, 96, 96, PixelFormats.Bgra32, null);
     private DispatcherTimer? _previewTimer;
@@ -1090,17 +1092,26 @@ public partial class MainWindow : Window
     private void BrowserPreview_MouseMove(object sender, MouseEventArgs e)
     {
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
-        _surface?.SendMouseMove(x, y, GetModifiers());
+        var modifiers = GetModifiers();
+        if (e.LeftButton == MouseButtonState.Pressed) modifiers |= CefEventFlags.LeftMouseButton;
+        if (e.MiddleButton == MouseButtonState.Pressed) modifiers |= CefEventFlags.MiddleMouseButton;
+        if (e.RightButton == MouseButtonState.Pressed) modifiers |= CefEventFlags.RightMouseButton;
+        _surface?.SendMouseMove(x, y, modifiers);
     }
 
-    private void BrowserPreview_MouseLeave(object sender, MouseEventArgs e) => _surface?.SendMouseLeave();
+    private void BrowserPreview_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (!_previewPointerCaptured) _surface?.SendMouseLeave();
+    }
 
     private void BrowserPreview_MouseDown(object sender, MouseButtonEventArgs e)
     {
         BrowserPreview.Focus();
         _surface?.Focus(true);
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
-        _surface?.SendMouseButton(x, y, ToCefButton(e.ChangedButton), released: false, clickCount: 1, GetModifiers());
+        _previewCapturedButton = ToCefButton(e.ChangedButton);
+        _previewPointerCaptured = Mouse.Capture(BrowserPreview, CaptureMode.Element);
+        _surface?.SendMouseButton(x, y, _previewCapturedButton, released: false, clickCount: 1, GetModifiers());
         e.Handled = true;
     }
 
@@ -1108,7 +1119,17 @@ public partial class MainWindow : Window
     {
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
         _surface?.SendMouseButton(x, y, ToCefButton(e.ChangedButton), released: true, clickCount: 1, GetModifiers());
+        _previewPointerCaptured = false;
+        if (Mouse.Captured == BrowserPreview) Mouse.Capture(null);
         e.Handled = true;
+    }
+
+    private void BrowserPreview_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (!_previewPointerCaptured) return;
+        _previewPointerCaptured = false;
+        var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
+        _surface?.SendMouseButton(x, y, _previewCapturedButton, released: true, clickCount: 1, GetModifiers());
     }
 
     private void BrowserPreview_MouseWheel(object sender, MouseWheelEventArgs e)

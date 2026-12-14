@@ -2,6 +2,7 @@ using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using System.Diagnostics;
 using System.IO;
+using System.Threading.Channels;
 
 namespace PlayableRecorder;
 
@@ -10,6 +11,12 @@ internal sealed class Mp4Recorder : IDisposable
     private readonly object _frameLock = new();
     private readonly object _audioLock = new();
     private readonly Queue<SharedVideoFrame> _pendingVideoFrames = new();
+    private readonly Channel<AudioPacket> _audioPackets = Channel.CreateBounded<AudioPacket>(new BoundedChannelOptions(256)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest,
+        SingleReader = true,
+        SingleWriter = false
+    });
     private readonly string _outputPath;
     private readonly string _workingDirectory;
     private readonly string _encodedVideoPath;
@@ -24,10 +31,10 @@ internal sealed class Mp4Recorder : IDisposable
     private readonly WaveFileWriter _audioWriter;
     private readonly TaskCompletionSource _audioStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _videoTask;
+    private Task? _audioTask;
     private long _recordingStartTimestamp;
     private long _audioFramesWritten;
     private int _targetVideoFrames = -1;
-    private bool _receivedAudio;
     private bool _stopped;
 
     private Mp4Recorder(
@@ -85,6 +92,7 @@ internal sealed class Mp4Recorder : IDisposable
             activeRecorder.SubmitFrame(firstFrame.AddReference());
             activeRecorder._recordingStartTimestamp = Stopwatch.GetTimestamp();
             audioCapture.StartRecording();
+            activeRecorder._audioTask = Task.Run(activeRecorder.WriteAudioPacketsAsync);
             activeRecorder._videoTask = Task.Run(() => activeRecorder.WriteVideoFramesAsync(activeRecorder._recordingStartTimestamp));
             return activeRecorder;
         }
@@ -132,6 +140,8 @@ internal sealed class Mp4Recorder : IDisposable
 
         _audioCapture.StopRecording();
         await _audioStopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _audioPackets.Writer.TryComplete();
+        if (_audioTask is not null) await _audioTask;
         if (_videoTask is not null) await _videoTask;
         await _audioCapture.DisposeAsync();
         PadAudioToDuration(durationSeconds);
@@ -179,6 +189,8 @@ internal sealed class Mp4Recorder : IDisposable
         try { _audioCapture.StopRecording(); } catch { }
         try { _videoEncoder.Kill(entireProcessTree: true); } catch { }
         try { await _audioStopped.Task.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+        _audioPackets.Writer.TryComplete();
+        try { if (_audioTask is not null) await _audioTask; } catch { }
         try { if (_videoTask is not null) await _videoTask; } catch { }
         try { await _audioCapture.DisposeAsync(); } catch { }
         try { _audioWriter.Dispose(); } catch { }
@@ -249,29 +261,56 @@ internal sealed class Mp4Recorder : IDisposable
     private void OnAudioDataAvailable(ReadOnlySpan<byte> data, AudioClientBufferFlags flags, long qpcPosition)
     {
         if (data.IsEmpty) return;
+        try
+        {
+            _audioPackets.Writer.TryWrite(new AudioPacket(data.ToArray(), flags, qpcPosition));
+        }
+        catch
+        {
+            // Never block or throw through WASAPI's real-time capture callback.
+        }
+    }
+
+    private async Task WriteAudioPacketsAsync()
+    {
+        await foreach (var packet in _audioPackets.Reader.ReadAllAsync())
+            WriteAudioPacket(packet.Data, packet.Flags, packet.QpcPosition);
+    }
+
+    private void WriteAudioPacket(byte[] data, AudioClientBufferFlags flags, long qpcPosition)
+    {
         lock (_audioLock)
         {
-            if (!_receivedAudio)
-            {
-                _receivedAudio = true;
-                var sampleFrames = data.Length / _audioCapture.WaveFormat.BlockAlign;
-                var packetDuration = sampleFrames / (double)_audioCapture.WaveFormat.SampleRate;
-                var estimatedPacketStart = qpcPosition > 0
-                    ? (long)(qpcPosition * Stopwatch.Frequency / 10_000_000d)
-                    : Stopwatch.GetTimestamp() - (long)(packetDuration * Stopwatch.Frequency);
-                var initialGap = Math.Max(0, estimatedPacketStart - _recordingStartTimestamp);
-                var leadingSilenceFrames = (long)Math.Round(initialGap * (double)_audioCapture.WaveFormat.SampleRate / Stopwatch.Frequency);
-                WriteSilenceFrames(leadingSilenceFrames);
-            }
+            var format = _audioCapture.WaveFormat;
+            var blockAlign = format.BlockAlign;
+            var packetFrames = data.Length / blockAlign;
+            var packetDurationTicks = (long)Math.Round(packetFrames * (double)Stopwatch.Frequency / format.SampleRate);
+            var packetStartTimestamp = qpcPosition > 0
+                ? (long)Math.Round(qpcPosition * (double)Stopwatch.Frequency / 10_000_000d)
+                : Stopwatch.GetTimestamp() - packetDurationTicks;
+            var packetStartFrame = (long)Math.Round((packetStartTimestamp - _recordingStartTimestamp) *
+                (double)format.SampleRate / Stopwatch.Frequency);
+
+            if (packetStartFrame > _audioFramesWritten)
+                WriteSilenceFrames(packetStartFrame - _audioFramesWritten);
+
+            var overlapFrames = Math.Max(0, _audioFramesWritten - packetStartFrame);
+            if (overlapFrames >= packetFrames) return;
+
+            var framesToWrite = packetFrames - overlapFrames;
             if ((flags & AudioClientBufferFlags.Silent) != 0)
-                WriteSilenceFrames(data.Length / _audioCapture.WaveFormat.BlockAlign);
+                WriteSilenceFrames(framesToWrite);
             else
             {
-                _audioWriter.Write(data);
-                _audioFramesWritten += data.Length / _audioCapture.WaveFormat.BlockAlign;
+                var byteOffset = checked((int)(overlapFrames * blockAlign));
+                var byteCount = checked((int)(framesToWrite * blockAlign));
+                _audioWriter.Write(data, byteOffset, byteCount);
+                _audioFramesWritten += framesToWrite;
             }
         }
     }
+
+    private sealed record AudioPacket(byte[] Data, AudioClientBufferFlags Flags, long QpcPosition);
 
     private void PadAudioToDuration(double durationSeconds)
     {
@@ -330,6 +369,7 @@ internal sealed class Mp4Recorder : IDisposable
 
     public void Dispose()
     {
+        _audioPackets.Writer.TryComplete();
         try { _audioCapture.StopRecording(); } catch { }
         try { _audioCapture.Dispose(); } catch { }
         try { _audioWriter.Dispose(); } catch { }
