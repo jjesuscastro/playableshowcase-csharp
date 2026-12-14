@@ -9,7 +9,7 @@ namespace PlayableRecorder;
 
 internal sealed class PlayableHtmlPreparer
 {
-    private const int ConversionVersion = 6;
+    private const int ConversionVersion = 7;
     private static readonly Regex EmbeddedMp4 = new(
         "data:(?<kind>audio|video)/mp4;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -18,6 +18,9 @@ internal sealed class PlayableHtmlPreparer
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex EmbeddedMpegAudio = new(
         "data:audio/mpeg;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex FixedCocosContainerSize = new(
+        "(?<prefix><div\\s+id=[\"']Cocos2dGameContainer[\"'][^>]*?\\bstyle=[\"'][^\"']*)\\bwidth\\s*:\\s*\\d+px\\s*;\\s*height\\s*:\\s*\\d+px(?<suffix>[^\"']*[\"'])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RemoteMp4Source = new(
         "(?<prefix><(?:video|source)\\b[^>]*?\\bsrc\\s*=\\s*[\"'])(?<url>https?://[^\"'\\s<>]+\\.mp4(?:\\?[^\"'\\s<>]*)?)(?<suffix>[\"'])",
@@ -77,6 +80,14 @@ internal sealed class PlayableHtmlPreparer
     private static async Task<(string Html, bool Changed)> RewriteEmbeddedMediaAsync(string html, Action? preparingVideo)
     {
         var changed = false;
+        var cocosSizedHtml = FixedCocosContainerSize.Replace(html,
+            "$1width: 100vw; height: 100vh$2", count: 1);
+        if (!string.Equals(cocosSizedHtml, html, StringComparison.Ordinal))
+        {
+            html = cocosSizedHtml;
+            changed = true;
+        }
+
         var mpegAudioMatches = EmbeddedMpegAudio.Matches(html);
         if (mpegAudioMatches.Count > 0)
         {

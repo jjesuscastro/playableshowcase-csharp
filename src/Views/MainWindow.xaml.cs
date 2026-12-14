@@ -127,7 +127,6 @@ public partial class MainWindow : Window
             cefSettings.BrowserSubprocessPath = Environment.ProcessPath
                 ?? throw new InvalidOperationException("Unable to locate the single-file application executable.");
 #endif
-            cefSettings.CefCommandLineArgs["disable-gpu-compositing"] = "1";
             // Playables commonly start their looping BGM during page initialization,
             // before the first user interaction. Without this Chromium blocks that
             // autoplay while later interaction-triggered SFX still work.
@@ -947,12 +946,13 @@ public partial class MainWindow : Window
             try
             {
                 if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
+                var fps = FrameRateBox.SelectedIndex == 0 ? 30 : 60;
+                await _surface.SetFrameRateAsync(fps);
                 ResumePlayable();
                 SetBusy("Refreshing playable...");
                 await RefreshHtmlForRecordingAsync();
                 SetBusy("Waiting for first frame...");
                 await _surface.WaitForFrameAsync();
-                var fps = FrameRateBox.SelectedIndex == 0 ? 30 : 60;
                 _recordingStartedAt = DateTime.Now;
                 _recordingChecklistItem = ChecklistList.SelectedItem as HtmlChecklistItem;
                 OpenButton.IsEnabled = false;
@@ -980,6 +980,7 @@ public partial class MainWindow : Window
             catch (Exception ex)
             {
                 SetBusy(null);
+                if (_surface is not null) await _surface.SetFrameRateAsync(30);
                 _recorder?.Dispose();
                 _recorder = null;
                 _recordingChecklistItem = null;
@@ -1046,6 +1047,7 @@ public partial class MainWindow : Window
             _recorder?.Dispose();
             _recorder = null;
             _recordingChecklistItem = null;
+            if (_surface is not null) await _surface.SetFrameRateAsync(30);
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
@@ -1078,6 +1080,7 @@ public partial class MainWindow : Window
             _recorder?.Dispose();
             _recorder = null;
             _recordingChecklistItem = null;
+            if (_surface is not null) await _surface.SetFrameRateAsync(30);
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);

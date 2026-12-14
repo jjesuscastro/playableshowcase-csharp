@@ -98,6 +98,14 @@ internal sealed class CefHtmlSurface : IDisposable
             _browser.GetBrowser().GetHost().WasHidden(hidden);
     }
 
+    public Task SetFrameRateAsync(int fps)
+    {
+        if (!_browser.IsBrowserInitialized) return Task.CompletedTask;
+        var browser = _browser.GetBrowser();
+        return Cef.UIThreadTaskFactory.StartNew(() =>
+            browser.GetHost().WindowlessFrameRate = Math.Clamp(fps, 1, 60));
+    }
+
     public void SetOutputVolume(float volume)
     {
         _outputVolume = Math.Clamp(volume, 0f, 1f);
