@@ -9,9 +9,12 @@ namespace PlayableRecorder;
 
 internal sealed class PlayableHtmlPreparer
 {
-    private const int ConversionVersion = 4;
+    private const int ConversionVersion = 5;
     private static readonly Regex EmbeddedMp4 = new(
         "data:(?<kind>audio|video)/mp4;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex Mp4Variable = new(
+        "\\b(?:var|let|const)\\s+B64\\s*=\\s*\"(?<data>[A-Za-z0-9+/=\\r\\n]+)\"",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RemoteMp4Source = new(
         "(?<prefix><(?:video|source)\\b[^>]*?\\bsrc\\s*=\\s*[\"'])(?<url>https?://[^\"'\\s<>]+\\.mp4(?:\\?[^\"'\\s<>]*)?)(?<suffix>[\"'])",
@@ -71,6 +74,22 @@ internal sealed class PlayableHtmlPreparer
     private static async Task<(string Html, bool Changed)> RewriteEmbeddedMediaAsync(string html, Action? preparingVideo)
     {
         var changed = false;
+        if (html.Contains("b64ToBlobUrl(B64, \"video/mp4\")", StringComparison.OrdinalIgnoreCase))
+        {
+            var variableMatch = Mp4Variable.Match(html);
+            if (variableMatch.Success)
+            {
+                preparingVideo?.Invoke();
+                var source = Convert.FromBase64String(variableMatch.Groups["data"].Value);
+                var converted = await ConvertToWebMAsync(source, maxVideoWidth: 720);
+                html = html[..variableMatch.Groups["data"].Index] + Convert.ToBase64String(converted) +
+                    html[(variableMatch.Groups["data"].Index + variableMatch.Groups["data"].Length)..];
+                html = html.Replace("b64ToBlobUrl(B64, \"video/mp4\")", "b64ToBlobUrl(B64, \"video/webm\")", StringComparison.OrdinalIgnoreCase)
+                    .Replace("data:video/mp4;base64,\" + B64", "data:video/webm;base64,\" + B64", StringComparison.OrdinalIgnoreCase);
+                changed = true;
+            }
+        }
+
         var mediaMatches = EmbeddedMp4.Matches(html);
         if (mediaMatches.Count > 0)
         {
