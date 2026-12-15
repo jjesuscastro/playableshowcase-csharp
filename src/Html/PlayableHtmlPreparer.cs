@@ -10,7 +10,7 @@ namespace PlayableRecorder;
 
 internal sealed class PlayableHtmlPreparer
 {
-    private const int ConversionVersion = 11;
+    private const int ConversionVersion = 13;
     private static readonly Regex EmbeddedMp4 = new(
         "data:(?<kind>audio|video)/mp4;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -247,16 +247,15 @@ internal sealed class PlayableHtmlPreparer
             }
         }
 
-        var brotliPayload = BrotliPlayablePayload.Match(html);
-        if (brotliPayload.Success)
+        foreach (Match brotliPayload in BrotliPlayablePayload.Matches(html))
         {
             var rewritten = await RewriteBrotliPlayableAudioAsync(brotliPayload.Groups["data"].Value, preparingVideo);
-            if (rewritten is not null)
-            {
-                html = html[..brotliPayload.Groups["data"].Index] + rewritten +
-                    html[(brotliPayload.Groups["data"].Index + brotliPayload.Groups["data"].Length)..];
-                changed = true;
-            }
+            if (rewritten is null) continue;
+
+            html = html[..brotliPayload.Groups["data"].Index] + rewritten +
+                html[(brotliPayload.Groups["data"].Index + brotliPayload.Groups["data"].Length)..];
+            changed = true;
+            break;
         }
 
         return (html, changed);
@@ -282,7 +281,10 @@ internal sealed class PlayableHtmlPreparer
             await brotli.CopyToAsync(output);
             unpacked = output.ToArray();
         }
-        catch (InvalidDataException) { return null; }
+        catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException)
+        {
+            return null;
+        }
 
         var source = Encoding.UTF8.GetString(unpacked);
         var audioMatches = EmbeddedMp4.Matches(source)
