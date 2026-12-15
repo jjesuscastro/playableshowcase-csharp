@@ -42,6 +42,7 @@ public partial class MainWindow : Window
     private bool _isApplyingSession;
     private bool _hasUnsavedSessionChanges;
     private bool _checkingForUpdates;
+    private bool _useAbsoluteHtmlHandler;
     private bool _skipCloseConfirmation;
     private bool _browserShutdown;
     private CancellationTokenSource? _updateDownloadCancellation;
@@ -55,6 +56,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _useAbsoluteHtmlHandler = GetUseAbsoluteHtmlHandler();
+        UpdateHtmlLoadingModeMenu();
         _recordingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _recordingTimer.Tick += (_, _) => UpdateRecordingTimer();
         var iconPath = Path.Combine(AppContext.BaseDirectory, "icon.png");
@@ -393,7 +396,7 @@ public partial class MainWindow : Window
         if (_sourcePath is null) await _surface.LoadHtmlAsync(DemoHtml);
         else
         {
-            await _surface.LoadFileAsync(_sourcePath);
+            await _surface.LoadFileAsync(_sourcePath, _useAbsoluteHtmlHandler);
         }
     }
 
@@ -412,6 +415,73 @@ public partial class MainWindow : Window
         {
             ChecklistList.SelectedItem = ChecklistList.Items[0];
         }
+    }
+
+    private async void LocalHtmlFileMode_Click(object sender, RoutedEventArgs e) =>
+        await SetHtmlLoadingModeAsync(useAbsoluteHandler: false);
+
+    private async void LocalHtmlAbsoluteMode_Click(object sender, RoutedEventArgs e) =>
+        await SetHtmlLoadingModeAsync(useAbsoluteHandler: true);
+
+    private async Task SetHtmlLoadingModeAsync(bool useAbsoluteHandler)
+    {
+        if (_recorder is not null || _loadingChecklistItem)
+        {
+            UpdateHtmlLoadingModeMenu();
+            ShowToast("Stop the recording or wait for the current HTML to finish loading before changing this setting.", warning: true);
+            return;
+        }
+
+        if (_useAbsoluteHtmlHandler == useAbsoluteHandler)
+        {
+            UpdateHtmlLoadingModeMenu();
+            return;
+        }
+
+        _useAbsoluteHtmlHandler = useAbsoluteHandler;
+        UpdateHtmlLoadingModeMenu();
+        SaveHtmlLoadingMode(useAbsoluteHandler);
+        var modeName = useAbsoluteHandler ? "Absolute handler" : "File URL";
+        if (_sourcePath is null || !File.Exists(_sourcePath))
+        {
+            ShowToast($"Local HTML loading set to {modeName}.");
+            return;
+        }
+
+        ShowToast($"Switched to {modeName}; reloading the current HTML.");
+        RefreshHtml_Click(this, new RoutedEventArgs());
+    }
+
+    private void UpdateHtmlLoadingModeMenu()
+    {
+        LocalHtmlFileMenuItem.IsChecked = !_useAbsoluteHtmlHandler;
+        LocalHtmlAbsoluteMenuItem.IsChecked = _useAbsoluteHtmlHandler;
+    }
+
+    private static string HtmlLoadingModePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PlayableRecorder", "html-loading-mode.txt");
+
+    private static bool GetUseAbsoluteHtmlHandler()
+    {
+        try
+        {
+            return string.Equals(File.ReadAllText(HtmlLoadingModePath).Trim(), "absolute", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return false;
+    }
+
+    private static void SaveHtmlLoadingMode(bool useAbsoluteHandler)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(HtmlLoadingModePath)!);
+            File.WriteAllText(HtmlLoadingModePath, useAbsoluteHandler ? "absolute" : "file");
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private async void ChecklistList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -925,7 +995,7 @@ public partial class MainWindow : Window
             SetBusy("Loading HTML...");
             ResumePlayable();
             SetBusy("Loading preview...");
-            await _surface.LoadFileAsync(item.Path);
+            await _surface.LoadFileAsync(item.Path, _useAbsoluteHtmlHandler);
             _sourcePath = item.Path;
             FooterLabel.Text = $"Loaded · {_sourcePath}";
         }

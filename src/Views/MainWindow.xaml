@@ -43,6 +43,14 @@
         <MenuItem Header="_Refresh HTML" InputGestureText="Ctrl+R" Click="RefreshHtml_Click" />
         <MenuItem Header="E_xit" Click="Exit_Click" />
       </MenuItem>
+      <MenuItem Header="_Settings">
+        <MenuItem Header="Local HTML loading">
+          <MenuItem x:Name="LocalHtmlFileMenuItem" Header="File URL (default)" IsCheckable="True"
+                    Click="LocalHtmlFileMode_Click" />
+          <MenuItem x:Name="LocalHtmlAbsoluteMenuItem" Header="Absolute handler" IsCheckable="True"
+                    Click="LocalHtmlAbsoluteMode_Click" />
+        </MenuItem>
+      </MenuItem>
       <MenuItem Header="_Help">
         <MenuItem Header="Check for _Updates" Click="CheckForUpdatesMenu_Click" />
         <Separator />

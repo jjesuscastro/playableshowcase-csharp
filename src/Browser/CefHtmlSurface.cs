@@ -68,16 +68,24 @@ internal sealed class CefHtmlSurface : IDisposable
         return NavigateAsync(() => _browser.LoadHtml(html, baseUrl));
     }
 
-    public Task LoadFileAsync(string path)
+    public Task LoadFileAsync(string path, bool useAbsoluteHandler = false)
     {
         var fullPath = Path.GetFullPath(path);
-        _localFileHandler.SetRootDirectory(Path.GetDirectoryName(fullPath)!);
-        var url = ToLocalFileUrl(fullPath);
+        string url;
+        if (useAbsoluteHandler)
+        {
+            _localFileHandler.SetRootDirectory(Path.GetDirectoryName(fullPath)!);
+            url = ToAbsoluteHandlerUrl(fullPath);
+        }
+        else
+        {
+            url = new Uri(fullPath).AbsoluteUri;
+        }
         _navigationGuard.SetDocumentUrl(url);
         return NavigateAsync(() => _browser.Load(url));
     }
 
-    private static string ToLocalFileUrl(string path)
+    private static string ToAbsoluteHandlerUrl(string path)
     {
         var normalizedPath = path.Replace('\\', '/');
         var escapedPath = Uri.EscapeDataString(normalizedPath)
