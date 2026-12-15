@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _previewTimer;
     private DispatcherTimer? _toastTimer;
     private DispatcherTimer? _previewCtaBannerTimer;
+    private readonly DispatcherTimer _recordingTimer;
     private int _previewCtaBannerGeneration;
     private bool _cefStarted;
     private bool _isMuted;
@@ -55,6 +56,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _recordingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _recordingTimer.Tick += (_, _) => UpdateRecordingTimer();
         var iconPath = Path.Combine(AppContext.BaseDirectory, "icon.png");
         if (File.Exists(iconPath))
         {
@@ -114,6 +117,7 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            _recordingTimer.Stop();
             _toastTimer?.Stop();
             ShutdownBrowser();
         };
@@ -1075,6 +1079,9 @@ public partial class MainWindow : Window
                 RecordButton.Content = "■  Stop";
                 RecordButton.Background = System.Windows.Media.Brushes.DarkRed;
                 CancelRecordingButton.Visibility = Visibility.Visible;
+                RecordingTimerLabel.Text = FormatRecordingDuration(_recorder.Elapsed);
+                RecordingTimerLabel.Visibility = Visibility.Visible;
+                _recordingTimer.Start();
                 FooterLabel.Text = $"Recording · {fps} fps · native 1080 × 1920";
                 SetBusy(null);
             }
@@ -1097,11 +1104,14 @@ public partial class MainWindow : Window
 
         RecordButton.IsEnabled = false;
         CancelRecordingButton.Visibility = Visibility.Collapsed;
+        _recordingTimer.Stop();
+        var recordingDuration = _recorder.Elapsed;
+        RecordingTimerLabel.Text = FormatRecordingDuration(recordingDuration);
         try
         {
             SetBusy("Finalizing MP4...");
             if (_surface is not null) await _surface.PausePageAsync();
-            FooterLabel.Text = "Recording finished · preparing MP4";
+            FooterLabel.Text = $"Recording finished · {FormatRecordingDuration(recordingDuration)} · preparing MP4";
             var completedFile = await _recorder.StopAsync();
             var videosFolder = GetDefaultVideoSaveFolder();
             Directory.CreateDirectory(videosFolder);
@@ -1157,11 +1167,11 @@ public partial class MainWindow : Window
                 _recordingChecklistItem.MarkRecorded(destination);
                 UpdateChecklistProgress();
             }
-            FooterLabel.Text = $"Saved · {destination}";
+            FooterLabel.Text = $"Saved · {FormatRecordingDuration(recordingDuration)} · {destination}";
         }
         catch (Exception ex)
         {
-            FooterLabel.Text = "Recording failed";
+            FooterLabel.Text = $"Recording failed · {FormatRecordingDuration(recordingDuration)}";
             MessageBox.Show(this, ex.Message, "Unable to finish recording", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
@@ -1179,12 +1189,23 @@ public partial class MainWindow : Window
             RecordButton.Content = "●  Record";
             RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
             RecordButton.IsEnabled = true;
+            RecordingTimerLabel.Visibility = Visibility.Collapsed;
         }
     }
+
+    private void UpdateRecordingTimer()
+    {
+        if (_recorder is not null)
+            RecordingTimerLabel.Text = FormatRecordingDuration(_recorder.Elapsed);
+    }
+
+    private static string FormatRecordingDuration(TimeSpan duration) =>
+        $"{(int)duration.TotalHours:00}:{duration.Minutes:00}:{duration.Seconds:00}";
 
     private async void CancelRecording_Click(object sender, RoutedEventArgs e)
     {
         if (_recorder is null) return;
+        _recordingTimer.Stop();
         RecordButton.IsEnabled = false;
         CancelRecordingButton.IsEnabled = false;
         SetBusy("Discarding recording...");
@@ -1216,6 +1237,7 @@ public partial class MainWindow : Window
             RecordButton.IsEnabled = true;
             CancelRecordingButton.Visibility = Visibility.Collapsed;
             CancelRecordingButton.IsEnabled = true;
+            RecordingTimerLabel.Visibility = Visibility.Collapsed;
         }
     }
 

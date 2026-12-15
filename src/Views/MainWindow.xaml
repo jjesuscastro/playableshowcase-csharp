@@ -96,7 +96,9 @@
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <DockPanel Margin="2,0,2,8">
             <TextBlock Text="LIVE PREVIEW" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="NATIVE 9:16" FontSize="9" FontWeight="Bold" Foreground="#FFA999FF" VerticalAlignment="Center" HorizontalAlignment="Right" />
+            <TextBlock x:Name="RecordingTimerLabel" Text="00:00:00" Visibility="Collapsed"
+                       Foreground="#FFFF7777" FontFamily="Consolas" FontSize="11" FontWeight="Bold"
+                       VerticalAlignment="Center" HorizontalAlignment="Right" />
           </DockPanel>
           <Viewbox Grid.Row="1" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
             <Border x:Name="PreviewFrame" Width="382" Height="680" Background="#FF08090C" BorderBrush="#FF303544" BorderThickness="1" CornerRadius="9" ClipToBounds="True">

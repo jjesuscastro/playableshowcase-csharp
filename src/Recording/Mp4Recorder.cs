@@ -37,6 +37,9 @@ internal sealed class Mp4Recorder : IDisposable
     private int _targetVideoFrames = -1;
     private bool _stopped;
 
+    public TimeSpan Elapsed => TimeSpan.FromSeconds(
+        (Stopwatch.GetTimestamp() - _recordingStartTimestamp) / (double)Stopwatch.Frequency);
+
     private Mp4Recorder(
         string outputPath, string workingDirectory, int fps, int width, int height,
         WasapiRecorder audioCapture, WaveFileWriter audioWriter, Process videoEncoder)
