@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Buffers;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media.Imaging;
 
@@ -37,6 +38,7 @@ internal sealed class CefHtmlSurface : IDisposable
             "about:blank", settings, automaticallyCreateBrowser: false);
         _browser.LifeSpanHandler = new PopupBlocker(_navigationGuard);
         _browser.RequestHandler = new MainFrameNavigationBlocker(_navigationGuard);
+        _browser.DisplayHandler = new ConsoleErrorLogger();
         _navigationGuard.Blocked += (kind, url) => NavigationBlocked?.Invoke(kind, url);
         _browser.JavascriptObjectRepository.Register("playableRecorder", new NavigationToastBridge(_navigationGuard.NotifyBlocked), BindingOptions.DefaultBinder);
         _browser.Size = new System.Drawing.Size(ViewportWidth, ViewportHeight);
@@ -55,13 +57,66 @@ internal sealed class CefHtmlSurface : IDisposable
     {
         const string baseUrl = "https://playable-recorder.local/";
         _navigationGuard.SetDocumentUrl(baseUrl);
-        return NavigateAsync(() => _browser.LoadHtml(html, baseUrl));
+        return NavigateAsync(() => _browser.LoadHtml(InjectExceptionDiagnostics(html), baseUrl));
     }
 
     public Task LoadHtmlAsync(string html, string baseUrl)
     {
         _navigationGuard.SetDocumentUrl(baseUrl);
-        return NavigateAsync(() => _browser.LoadHtml(html, baseUrl));
+        return NavigateAsync(() => _browser.LoadHtml(InjectExceptionDiagnostics(html), baseUrl));
+    }
+
+    private static string InjectExceptionDiagnostics(string html)
+    {
+        const string marker = "__playableRecorderExceptionDiagnostics";
+        if (html.Contains(marker, StringComparison.Ordinal)) return html;
+
+        const string script = """
+            <script>
+            (() => {
+              window.__playableRecorderExceptionDiagnostics = true;
+              const describe = value => {
+                if (!value || (typeof value !== 'object' && typeof value !== 'function')) return String(value);
+                let result = [];
+                for (const key of ['name', 'message', 'code', 'stack']) {
+                  try { if (value[key]) result.push(key + '=' + String(value[key])); } catch (_) {}
+                }
+                try { result.push('type=' + Object.prototype.toString.call(value)); } catch (_) {}
+                return result.join(' | ') || String(value);
+              };
+              const originalError = console.error;
+              console.error = function(...args) {
+                originalError.apply(this, args);
+                for (const value of args) {
+                  let type = '';
+                  try { type = Object.prototype.toString.call(value); } catch (_) {}
+                  if (value instanceof Error || type.endsWith('Error]') || type.endsWith('Exception]'))
+                    originalError.call(this, '[PlayableRecorder exception detail]', describe(value));
+                }
+              };
+              const nativeAtob = window.atob.bind(window);
+              window.atob = value => {
+                const input = String(value);
+                try { return nativeAtob(input); }
+                catch (error) {
+                  const invalid = [];
+                  for (let i = 0; i < input.length && invalid.length < 12; i++)
+                    if (input.charCodeAt(i) > 255) invalid.push({ index: i, code: input.charCodeAt(i) });
+                  console.error('[PlayableRecorder atob input]', JSON.stringify({ length: input.length, prefix: input.slice(0, 100), invalid }));
+                  throw error;
+                }
+              };
+              addEventListener('error', event => console.warn('[PlayableRecorder window error detail]', describe(event.error || event.message), event.filename + ':' + event.lineno + ':' + event.colno), true);
+              addEventListener('unhandledrejection', event => console.warn('[PlayableRecorder rejection detail]', describe(event.reason)));
+            })();
+            </script>
+            """;
+
+        var head = Regex.Match(html, "<head\\b[^>]*>", RegexOptions.IgnoreCase);
+        if (head.Success) return html.Insert(head.Index + head.Length, script);
+        var htmlTag = Regex.Match(html, "<html\\b[^>]*>", RegexOptions.IgnoreCase);
+        if (htmlTag.Success) return html.Insert(htmlTag.Index + htmlTag.Length, "<head>" + script + "</head>");
+        return script + html;
     }
 
     public Task LoadFileAsync(string path)
@@ -241,6 +296,25 @@ internal sealed class CefHtmlSurface : IDisposable
     private sealed class NavigationToastBridge(Action<string, string> notify)
     {
         public void Blocked(string kind, string url) => notify(kind, url);
+    }
+
+    private sealed class ConsoleErrorLogger : DisplayHandler
+    {
+        protected override bool OnConsoleMessage(IWebBrowser chromiumWebBrowser, ConsoleMessageEventArgs args)
+        {
+            if (args.Level < LogSeverity.Warning) return false;
+
+            try
+            {
+                var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlayableRecorder");
+                Directory.CreateDirectory(directory);
+                var line = $"{DateTimeOffset.Now:O} [{args.Level}] {args.Message} ({args.Source}:{args.Line}){Environment.NewLine}";
+                File.AppendAllText(Path.Combine(directory, "cef-console.log"), line);
+            }
+            catch { }
+
+            return false;
+        }
     }
 
     private sealed class NavigationGuardState
