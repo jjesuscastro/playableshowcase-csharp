@@ -10,7 +10,7 @@ namespace PlayableRecorder;
 
 internal sealed class PlayableHtmlPreparer
 {
-    private const int ConversionVersion = 8;
+    private const int ConversionVersion = 10;
     private static readonly Regex EmbeddedMp4 = new(
         "data:(?<kind>audio|video)/mp4;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -33,6 +33,13 @@ internal sealed class PlayableHtmlPreparer
     private static readonly Regex PackagedPlayablePayload = new(
         "(?<prefix><script\\s+id=[\"']playable-data[\"'][^>]*>)(?<data>[A-Za-z0-9+/=\\r\\n]+)(?<suffix></script>)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex CocosZipPayload = new(
+        "window\\.__zip\\s*=\\s*[\"'](?<data>[A-Za-z0-9+/=\\r\\n]+)[\"']",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex CocosObfuscationIndex = new(
+        @"window\.oasjidx\s*=\s*(?<index>\d+)", RegexOptions.Compiled);
+    private static readonly Regex BrotliPlayablePayload = new(
+        @"data:;base64,(?<data>[A-Za-z0-9+/=_-]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly int[] Base122Illegal = [0, 10, 13, 34, 38, 92];
 
     private string? _cachedPath;
@@ -223,8 +230,166 @@ internal sealed class PlayableHtmlPreparer
             }
         }
 
+        var cocosZip = CocosZipPayload.Match(html);
+        if (cocosZip.Success)
+        {
+            var rewritten = await RewriteCocosZipAudioAsync(cocosZip.Groups["data"].Value, preparingVideo);
+            if (rewritten is not null)
+            {
+                html = html[..cocosZip.Groups["data"].Index] + rewritten +
+                    html[(cocosZip.Groups["data"].Index + cocosZip.Groups["data"].Length)..];
+                changed = true;
+            }
+        }
+
+        var brotliPayload = BrotliPlayablePayload.Match(html);
+        if (brotliPayload.Success)
+        {
+            var rewritten = await RewriteBrotliPlayableAudioAsync(brotliPayload.Groups["data"].Value, preparingVideo);
+            if (rewritten is not null)
+            {
+                html = html[..brotliPayload.Groups["data"].Index] + rewritten +
+                    html[(brotliPayload.Groups["data"].Index + brotliPayload.Groups["data"].Length)..];
+                changed = true;
+            }
+        }
+
         return (html, changed);
     }
+
+    private static async Task<string?> RewriteBrotliPlayableAudioAsync(string encodedPayload, Action? preparingVideo)
+    {
+        byte[] compressed;
+        try
+        {
+            var base64 = encodedPayload.Replace('-', '+').Replace('_', '/');
+            while (base64.Length % 4 != 0) base64 += "=";
+            compressed = Convert.FromBase64String(base64);
+        }
+        catch (FormatException) { return null; }
+
+        byte[] unpacked;
+        try
+        {
+            using var input = new MemoryStream(compressed);
+            using var brotli = new System.IO.Compression.BrotliStream(input, System.IO.Compression.CompressionMode.Decompress);
+            using var output = new MemoryStream();
+            await brotli.CopyToAsync(output);
+            unpacked = output.ToArray();
+        }
+        catch (InvalidDataException) { return null; }
+
+        var source = Encoding.UTF8.GetString(unpacked);
+        var audioMatches = EmbeddedMp4.Matches(source)
+            .Where(match => match.Groups["kind"].Value.Equals("audio", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (audioMatches.Length == 0) return null;
+
+        var rewritten = new StringBuilder(source.Length);
+        var position = 0;
+        foreach (var match in audioMatches)
+        {
+            preparingVideo?.Invoke();
+            var converted = await ConvertToWebMAsync(
+                Convert.FromBase64String(match.Groups["data"].Value), audioOnly: true);
+            rewritten.Append(source, position, match.Index - position)
+                .Append("data:audio/webm;base64,")
+                .Append(Convert.ToBase64String(converted));
+            position = match.Index + match.Length;
+        }
+        rewritten.Append(source, position, source.Length - position);
+
+        using var packed = new MemoryStream();
+        using (var brotli = new System.IO.Compression.BrotliStream(
+            packed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+            await brotli.WriteAsync(Encoding.UTF8.GetBytes(rewritten.ToString()));
+        return Convert.ToBase64String(packed.ToArray());
+    }
+
+    private static async Task<string?> RewriteCocosZipAudioAsync(string encodedArchive, Action? preparingVideo)
+    {
+        byte[] zipped;
+        try { zipped = Convert.FromBase64String(encodedArchive); }
+        catch (FormatException) { return null; }
+        if (zipped.Length < 4 || zipped[0] != 0x50 || zipped[1] != 0x4b) return null;
+
+        using var input = new MemoryStream(zipped);
+        System.IO.Compression.ZipArchive archive;
+        try { archive = new System.IO.Compression.ZipArchive(input, System.IO.Compression.ZipArchiveMode.Read); }
+        catch (InvalidDataException) { return null; }
+        using (archive)
+        {
+            var markerIndex = 21;
+            var indexEntry = archive.GetEntry("index.js");
+            if (indexEntry is not null)
+            {
+                using var indexStream = indexEntry.Open();
+                using var indexText = new StreamReader(indexStream);
+                var indexMatch = CocosObfuscationIndex.Match(await indexText.ReadToEndAsync());
+                if (indexMatch.Success)
+                    markerIndex = int.Parse(indexMatch.Groups["index"].Value, System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            // These Cocos exports hide one character in each data URI at oasjidx; the adapter strips it in getRes.
+            var entries = new List<StoredZipEntry>(archive.Entries.Count);
+            var changed = false;
+            foreach (var entry in archive.Entries)
+            {
+                using var entryStream = entry.Open();
+                using var dataStream = new MemoryStream();
+                await entryStream.CopyToAsync(dataStream);
+                var data = dataStream.ToArray();
+                if (entry.FullName.EndsWith(".m4a", StringComparison.OrdinalIgnoreCase) &&
+                    TryDecodeCocosAudioDataUri(data, markerIndex, out var audio))
+                {
+                    preparingVideo?.Invoke();
+                    var webm = await ConvertToWebMAsync(audio, audioOnly: true);
+                    var webmUri = Encoding.UTF8.GetBytes(InsertAtIndex(
+                        "data:audio/webm;base64," + Convert.ToBase64String(webm), markerIndex, '5'));
+                    data = webmUri;
+                    changed = true;
+                }
+                entries.Add(new StoredZipEntry(entry.FullName, data));
+            }
+
+            if (!changed) return null;
+            using var output = new MemoryStream();
+            using (var rebuilt = new System.IO.Compression.ZipArchive(output, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (var entry in entries)
+                {
+                    var outputEntry = rebuilt.CreateEntry(entry.Name, System.IO.Compression.CompressionLevel.Optimal);
+                    using var entryStream = outputEntry.Open();
+                    await entryStream.WriteAsync(entry.Data);
+                }
+            }
+            return Convert.ToBase64String(output.ToArray());
+        }
+    }
+
+    private static bool TryDecodeCocosAudioDataUri(byte[] data, int markerIndex, out byte[] audio)
+    {
+        audio = [];
+        var uri = Encoding.UTF8.GetString(data).Trim();
+        const string prefix = "data:audio/mp4;base64";
+        if (!uri.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        var comma = uri.IndexOf(',');
+        if (comma == prefix.Length + 1 && markerIndex == prefix.Length)
+        {
+            uri = uri.Remove(markerIndex, 1);
+            comma--;
+        }
+        if (comma != prefix.Length || !uri.AsSpan(0, comma).Equals(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            audio = Convert.FromBase64String(uri[(comma + 1)..]);
+            return true;
+        }
+        catch (FormatException) { return false; }
+    }
+
+    private static string InsertAtIndex(string value, int index, char character) =>
+        index >= 0 && index <= value.Length ? value.Insert(index, character.ToString()) : value;
 
     private static async Task<string?> RewritePackagedPlayableAsync(string encodedArchive)
     {
