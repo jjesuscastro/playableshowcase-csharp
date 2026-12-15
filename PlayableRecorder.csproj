@@ -25,7 +25,7 @@
     <EmbeddedResource Include="scripts\Install-Update.ps1" LogicalName="PlayableRecorder.Install-Update.ps1" />
     <EmbeddedResource Include="scripts\Clear-Temporary-Files.ps1" LogicalName="PlayableRecorder.Clear-Temporary-Files.ps1" />
     <PackageReference Include="NAudio" Version="3.3.0" />
-    <PackageReference Include="CefSharp.OffScreen.NETCore" Version="156.0.150" />
+    <PackageReference Include="CefSharp.OffScreen.NETCore" Version="156.0.300" />
     <PackageReference Include="FFmpegDotNet.bin.winx64" Version="9.0.2" />
     <PackageReference Include="FFmpegDotNet._AutoGen" Version="9.0.1" />
   </ItemGroup>
@@ -36,5 +36,9 @@
         Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Contains('locales')) and !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Contains('en-US'))" />
       <ResolvedFileToPublish Remove="@(_NonEnglishCefLocaleFiles)" />
     </ItemGroup>
+  </Target>
+  <Target Name="InstallCodecEnabledCefRuntime" AfterTargets="Publish"
+          Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(PublishSingleFile)' != 'true' and '$(PublishDir)' != ''">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\scripts\Install-Cef156Codecs.ps1&quot; -PublishDirectory &quot;$(PublishDir).&quot;" />
   </Target>
 </Project>

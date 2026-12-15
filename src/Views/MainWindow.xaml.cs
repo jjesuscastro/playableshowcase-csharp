@@ -36,7 +36,6 @@ public partial class MainWindow : Window
     private bool _isMuted;
     private DateTime _recordingStartedAt;
     private string? _recordingGameName;
-    private readonly PlayableHtmlPreparer _htmlPreparer = new();
     private readonly ObservableCollection<HtmlChecklistItem> _checklist = [];
     private HtmlChecklistItem? _recordingChecklistItem;
     private bool _loadingChecklistItem;
@@ -132,11 +131,13 @@ public partial class MainWindow : Window
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "PlayableRecorder", "CefCache");
             Directory.CreateDirectory(cachePath);
+            var cefLogPath = Path.Combine(Path.GetDirectoryName(cachePath)!, "cef.log");
             var cefSettings = new CefSettings
             {
                 CachePath = cachePath,
                 Locale = "en-US",
-                LogSeverity = CefSharp.LogSeverity.Disable
+                LogFile = cefLogPath,
+                LogSeverity = CefSharp.LogSeverity.Warning
             };
 #if CEF_SINGLE_FILE
             cefSettings.BrowserSubprocessPath = Environment.ProcessPath
@@ -184,6 +185,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            LogApplicationException("Chromium initialization", ex);
             SetBusy(null);
             FooterLabel.Text = ex.Message;
             MessageBox.Show(this, ex.Message, "Unable to initialize Chromium", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -227,6 +229,24 @@ public partial class MainWindow : Window
             try { Cef.Shutdown(); }
             catch { }
             _cefStarted = false;
+        }
+    }
+
+    private static void LogApplicationException(string context, Exception exception)
+    {
+        try
+        {
+            var logDirectory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PlayableRecorder");
+            Directory.CreateDirectory(logDirectory);
+            File.AppendAllText(
+                Path.Combine(logDirectory, "app-errors.log"),
+                $"{DateTimeOffset.Now:O} [{context}] {exception}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch
+        {
+            // Error logging must not prevent the application from showing the original failure.
         }
     }
 
@@ -373,8 +393,7 @@ public partial class MainWindow : Window
         if (_sourcePath is null) await _surface.LoadHtmlAsync(DemoHtml);
         else
         {
-            var html = await _htmlPreparer.PrepareAsync(_sourcePath);
-            await _surface.LoadHtmlAsync(html, new Uri(Path.GetFullPath(_sourcePath)).AbsoluteUri);
+            await _surface.LoadFileAsync(_sourcePath);
         }
     }
 
@@ -903,19 +922,18 @@ public partial class MainWindow : Window
             OpenButton.IsEnabled = false;
             RecordButton.IsEnabled = false;
             OpenExternalButton.IsEnabled = false;
-            SetBusy("Preparing HTML...");
-            var html = await _htmlPreparer.PrepareAsync(item.Path, () =>
-            {
-                SetBusy("Converting embedded media...");
-                FooterLabel.Text = "Converting embedded media for Chromium playback…";
-            });
+            SetBusy("Loading HTML...");
             ResumePlayable();
             SetBusy("Loading preview...");
-            await _surface.LoadHtmlAsync(html, new Uri(Path.GetFullPath(item.Path)).AbsoluteUri);
+            await _surface.LoadFileAsync(item.Path);
             _sourcePath = item.Path;
             FooterLabel.Text = $"Loaded · {_sourcePath}";
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Unable to open HTML", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex)
+        {
+            LogApplicationException($"Opening HTML: {item.Path}", ex);
+            MessageBox.Show(this, ex.Message, "Unable to open HTML", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
         finally
         {
             SetBusy(null);

@@ -5,7 +5,6 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Buffers;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media.Imaging;
 
@@ -17,6 +16,7 @@ internal sealed class CefHtmlSurface : IDisposable
     public const int Height = 1920;
     public const int ViewportWidth = 360;
     public const int ViewportHeight = 640;
+    // A 360x640 logical phone viewport rendered at 3x for 1080x1920 capture.
     public const float DeviceScaleFactor = 3;
     private const int FrameByteCount = Width * Height * 4;
     private readonly object _frameLock = new();
@@ -24,6 +24,7 @@ internal sealed class CefHtmlSurface : IDisposable
     private readonly TaskCompletionSource _browserInitialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _firstFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ChromiumWebBrowser _browser;
+    private readonly ObsLocalFileHandler _localFileHandler = new();
     private readonly NavigationGuardState _navigationGuard = new();
     private float _outputVolume = 1f;
     private bool _isMuted;
@@ -36,11 +37,12 @@ internal sealed class CefHtmlSurface : IDisposable
         var settings = new BrowserSettings { WindowlessFrameRate = 60 };
         _browser = new ChromiumWebBrowser(
             "about:blank", settings, automaticallyCreateBrowser: false);
+        if (!Cef.GetGlobalRequestContext().RegisterSchemeHandlerFactory("http", "absolute", _localFileHandler))
+            throw new InvalidOperationException("CEF could not register the OBS-style local file handler.");
         _browser.LifeSpanHandler = new PopupBlocker(_navigationGuard);
         _browser.RequestHandler = new MainFrameNavigationBlocker(_navigationGuard);
         _browser.DisplayHandler = new ConsoleErrorLogger();
         _navigationGuard.Blocked += (kind, url) => NavigationBlocked?.Invoke(kind, url);
-        _browser.JavascriptObjectRepository.Register("playableRecorder", new NavigationToastBridge(_navigationGuard.NotifyBlocked), BindingOptions.DefaultBinder);
         _browser.Size = new System.Drawing.Size(ViewportWidth, ViewportHeight);
         _browser.DeviceScaleFactor = DeviceScaleFactor;
         _browser.BrowserInitialized += (_, _) => _browserInitialized.TrySetResult();
@@ -57,73 +59,31 @@ internal sealed class CefHtmlSurface : IDisposable
     {
         const string baseUrl = "https://playable-recorder.local/";
         _navigationGuard.SetDocumentUrl(baseUrl);
-        return NavigateAsync(() => _browser.LoadHtml(InjectExceptionDiagnostics(html), baseUrl));
+        return NavigateAsync(() => _browser.LoadHtml(html, baseUrl));
     }
 
     public Task LoadHtmlAsync(string html, string baseUrl)
     {
         _navigationGuard.SetDocumentUrl(baseUrl);
-        return NavigateAsync(() => _browser.LoadHtml(InjectExceptionDiagnostics(html), baseUrl));
-    }
-
-    private static string InjectExceptionDiagnostics(string html)
-    {
-        const string marker = "__playableRecorderExceptionDiagnostics";
-        if (html.Contains(marker, StringComparison.Ordinal)) return html;
-
-        const string script = """
-            <script>
-            (() => {
-              window.__playableRecorderExceptionDiagnostics = true;
-              const describe = value => {
-                if (!value || (typeof value !== 'object' && typeof value !== 'function')) return String(value);
-                let result = [];
-                for (const key of ['name', 'message', 'code', 'stack']) {
-                  try { if (value[key]) result.push(key + '=' + String(value[key])); } catch (_) {}
-                }
-                try { result.push('type=' + Object.prototype.toString.call(value)); } catch (_) {}
-                return result.join(' | ') || String(value);
-              };
-              const originalError = console.error;
-              console.error = function(...args) {
-                originalError.apply(this, args);
-                for (const value of args) {
-                  let type = '';
-                  try { type = Object.prototype.toString.call(value); } catch (_) {}
-                  if (value instanceof Error || type.endsWith('Error]') || type.endsWith('Exception]'))
-                    originalError.call(this, '[PlayableRecorder exception detail]', describe(value));
-                }
-              };
-              const nativeAtob = window.atob.bind(window);
-              window.atob = value => {
-                const input = String(value);
-                try { return nativeAtob(input); }
-                catch (error) {
-                  const invalid = [];
-                  for (let i = 0; i < input.length && invalid.length < 12; i++)
-                    if (input.charCodeAt(i) > 255) invalid.push({ index: i, code: input.charCodeAt(i) });
-                  console.error('[PlayableRecorder atob input]', JSON.stringify({ length: input.length, prefix: input.slice(0, 100), invalid }));
-                  throw error;
-                }
-              };
-              addEventListener('error', event => console.warn('[PlayableRecorder window error detail]', describe(event.error || event.message), event.filename + ':' + event.lineno + ':' + event.colno), true);
-              addEventListener('unhandledrejection', event => console.warn('[PlayableRecorder rejection detail]', describe(event.reason)));
-            })();
-            </script>
-            """;
-
-        var head = Regex.Match(html, "<head\\b[^>]*>", RegexOptions.IgnoreCase);
-        if (head.Success) return html.Insert(head.Index + head.Length, script);
-        var htmlTag = Regex.Match(html, "<html\\b[^>]*>", RegexOptions.IgnoreCase);
-        if (htmlTag.Success) return html.Insert(htmlTag.Index + htmlTag.Length, "<head>" + script + "</head>");
-        return script + html;
+        return NavigateAsync(() => _browser.LoadHtml(html, baseUrl));
     }
 
     public Task LoadFileAsync(string path)
     {
-        var url = new Uri(path).AbsoluteUri;
+        var fullPath = Path.GetFullPath(path);
+        _localFileHandler.SetRootDirectory(Path.GetDirectoryName(fullPath)!);
+        var url = ToLocalFileUrl(fullPath);
         _navigationGuard.SetDocumentUrl(url);
         return NavigateAsync(() => _browser.Load(url));
+    }
+
+    private static string ToLocalFileUrl(string path)
+    {
+        var normalizedPath = path.Replace('\\', '/');
+        var escapedPath = Uri.EscapeDataString(normalizedPath)
+            .Replace("%2F", "/", StringComparison.OrdinalIgnoreCase)
+            .Replace("%3A", ":", StringComparison.OrdinalIgnoreCase);
+        return $"http://absolute/{escapedPath}";
     }
 
     public async Task WaitForFrameAsync()
@@ -256,10 +216,8 @@ internal sealed class CefHtmlSurface : IDisposable
     private async Task ApplyOutputVolumeAsync()
     {
         if (!_browser.IsBrowserInitialized) return;
-        var volume = _isMuted ? 0f : _outputVolume;
-        var script = $"window.__PlayableRecorderSetVolume?.({volume.ToString(System.Globalization.CultureInfo.InvariantCulture)});";
-        try { await _browser.EvaluateScriptAsync(script); }
-        catch { }
+        await Cef.UIThreadTaskFactory.StartNew(() =>
+            _browser.GetBrowser().GetHost().SetAudioMuted(_isMuted || _outputVolume <= 0f));
     }
 
     private void OnPaint(object? sender, OnPaintEventArgs args)
@@ -268,7 +226,20 @@ internal sealed class CefHtmlSurface : IDisposable
             return;
 
         var buffer = ArrayPool<byte>.Shared.Rent(FrameByteCount);
-        Marshal.Copy(args.BufferHandle, buffer, 0, FrameByteCount);
+        try
+        {
+            Marshal.Copy(args.BufferHandle, buffer, 0, FrameByteCount);
+            PublishFrame(buffer);
+            buffer = null!;
+        }
+        finally
+        {
+            if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private void PublishFrame(byte[] buffer)
+    {
         var frame = new SharedVideoFrame(buffer, FrameByteCount);
         SharedVideoFrame? previousFrame;
         lock (_frameLock)
@@ -291,11 +262,6 @@ internal sealed class CefHtmlSurface : IDisposable
             _latestFrame?.Dispose();
             _latestFrame = null;
         }
-    }
-
-    private sealed class NavigationToastBridge(Action<string, string> notify)
-    {
-        public void Blocked(string kind, string url) => notify(kind, url);
     }
 
     private sealed class ConsoleErrorLogger : DisplayHandler
@@ -353,136 +319,6 @@ internal sealed class CefHtmlSurface : IDisposable
 
     private sealed class MainFrameNavigationBlocker(NavigationGuardState guard) : RequestHandler
     {
-        private const string InterceptorScript = """
-            (() => {
-              if (window.__playableRecorderNavigationGuard) return;
-              window.__playableRecorderNavigationGuard = true;
-              let masterVolume = 1;
-              const audioGains = [];
-              const nativeConnect = AudioNode.prototype.connect;
-              AudioNode.prototype.connect = function(destination, ...args) {
-                if (destination === this.context.destination && this.context instanceof AudioContext) {
-                  let entry = audioGains.find(item => item.context === this.context);
-                  if (!entry) {
-                    const gain = this.context.createGain();
-                    nativeConnect.call(gain, destination);
-                    gain.gain.value = masterVolume;
-                    entry = { context: this.context, gain };
-                    audioGains.push(entry);
-                  }
-                  return nativeConnect.call(this, entry.gain, ...args);
-                }
-                return nativeConnect.call(this, destination, ...args);
-              };
-              const volumeDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
-              Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
-                configurable: volumeDescriptor.configurable,
-                enumerable: volumeDescriptor.enumerable,
-                get() { return volumeDescriptor.get.call(this); },
-                set(value) {
-                  this.__playableRecorderBaseVolume = Math.max(0, Math.min(1, Number(value)));
-                  volumeDescriptor.set.call(this, this.__playableRecorderBaseVolume * masterVolume);
-                }
-              });
-              window.__PlayableRecorderSetVolume = value => {
-                masterVolume = Math.max(0, Math.min(1, Number(value)));
-                for (const media of document.querySelectorAll('audio, video')) {
-                  const base = media.__playableRecorderBaseVolume ?? volumeDescriptor.get.call(media);
-                  media.__playableRecorderBaseVolume = base;
-                  volumeDescriptor.set.call(media, base * masterVolume);
-                }
-                for (const entry of audioGains) {
-                  if (entry.context.state !== 'closed')
-                    entry.gain.gain.setTargetAtTime(masterVolume, entry.context.currentTime, 0.015);
-                }
-              };
-              const notify = (kind, url) => {
-                try {
-                  if (window.CefSharp && CefSharp.BindObjectAsync) {
-                    CefSharp.BindObjectAsync('playableRecorder').then(() => {
-                      if (window.playableRecorder) window.playableRecorder.blocked(kind, String(url || ''));
-                    });
-                  }
-                } catch (_) {}
-              };
-              const originalOpen = window.open;
-              window.open = function(url) { notify('Popup', url); return null; };
-              window.open.__playableRecorderOriginal = originalOpen;
-
-              const wrapMraid = value => {
-                if (!value || (typeof value !== 'object' && typeof value !== 'function')) return value;
-                return new Proxy(value, {
-                  get(target, property, receiver) {
-                    if (property === 'open') return url => { notify('MRAID CTA', url); };
-                    return Reflect.get(target, property, receiver);
-                  },
-                  set(target, property, next, receiver) {
-                    if (property === 'open') return Reflect.set(target, property, next, receiver);
-                    return Reflect.set(target, property, next, receiver);
-                  }
-                });
-              };
-              // Playables expect their host to provide mraid.js; emulate its API for local preview.
-              const missingMraid = new Proxy({
-                getState() { return 'default'; },
-                getVersion() { return '2.0'; },
-                getPlacementType() { return 'inline'; },
-                isViewable() { return true; },
-                getMaxSize() { return { width: window.innerWidth, height: window.innerHeight }; },
-                getScreenSize() { return { width: window.innerWidth, height: window.innerHeight }; },
-                getCurrentPosition() { return { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }; },
-                getDefaultPosition() { return { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }; },
-                getExpandProperties() { return { width: window.innerWidth, height: window.innerHeight, useCustomClose: false, isModal: false }; },
-                getResizeProperties() { return { width: window.innerWidth, height: window.innerHeight, offsetX: 0, offsetY: 0, customClosePosition: 'top-right', allowOffscreen: true }; },
-                getAudioVolume() { return 1; },
-                getVolume() { return 1; },
-                supports() { return false; },
-                addEventListener() {},
-                removeEventListener() {},
-                close() {},
-                createCalendarEvent() {},
-                playVideo() {},
-                resize() {},
-                setExpandProperties() {},
-                setResizeProperties() {},
-                storePicture() {},
-                useCustomClose() {},
-                openStoreURL(url) {
-                  notify('MRAID CTA', url);
-                },
-                open(url) {
-                  notify('MRAID CTA', url);
-                }
-              }, {
-                get(target, property, receiver) {
-                  if (Reflect.has(target, property)) return Reflect.get(target, property, receiver);
-                  if (typeof property === 'string' && property !== 'then') return () => undefined;
-                  return undefined;
-                }
-              });
-              let mraidValue = wrapMraid(window.mraid) || missingMraid;
-              try {
-                Object.defineProperty(window, 'mraid', {
-                  configurable: true,
-                  get: () => mraidValue,
-                  set: value => { mraidValue = wrapMraid(value) || missingMraid; }
-                });
-              } catch (_) {}
-
-              document.addEventListener('click', event => {
-                let node = event.target;
-                while (node && node !== document && !(node instanceof HTMLAnchorElement)) node = node.parentElement;
-                if (!(node instanceof HTMLAnchorElement)) return;
-                const rawUrl = node.getAttribute('href') || '';
-                const url = node.href || rawUrl;
-                if (!rawUrl || rawUrl.startsWith('#') || /^javascript:/i.test(rawUrl)) return;
-                event.preventDefault();
-                event.stopImmediatePropagation();
-                notify('Link', url);
-              }, true);
-            })();
-            """;
-
         protected override bool OnBeforeBrowse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame,
             IRequest request, bool userGesture, bool isRedirect)
         {
@@ -491,9 +327,6 @@ internal sealed class CefHtmlSurface : IDisposable
             return true;
         }
 
-        protected override void OnDocumentAvailableInMainFrame(IWebBrowser chromiumWebBrowser, IBrowser browser)
-        {
-            browser.MainFrame.ExecuteJavaScriptAsync(InterceptorScript);
-        }
+
     }
 }
