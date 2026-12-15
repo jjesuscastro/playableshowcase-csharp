@@ -14,14 +14,26 @@ $archivePath = Join-Path $buildCache $archiveName
 $cefRoot = Join-Path $extractDirectory $releaseName
 $libcefPath = Join-Path $cefRoot 'Release\libcef.dll'
 
+function Get-CefArchiveSha256([string]$Path) {
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        return [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
+    }
+    finally {
+        $stream.Dispose()
+        $sha256.Dispose()
+    }
+}
+
 New-Item -ItemType Directory -Path $buildCache -Force | Out-Null
 if (-not (Test-Path -LiteralPath $archivePath) -or
-    (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ne $archiveSha256) {
+    (Get-CefArchiveSha256 $archivePath) -ne $archiveSha256) {
     $downloadPath = "$archivePath.download"
     if (Test-Path -LiteralPath $downloadPath) { Remove-Item -LiteralPath $downloadPath -Force }
     & curl.exe -L --fail --retry 2 --connect-timeout 20 -o $downloadPath $archiveUrl
     if ($LASTEXITCODE -ne 0) { throw 'Unable to download the codec-enabled CEF 156 runtime.' }
-    $downloadHash = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash
+    $downloadHash = Get-CefArchiveSha256 $downloadPath
     if ($downloadHash -ne $archiveSha256) {
         Remove-Item -LiteralPath $downloadPath -Force
         throw "CEF runtime checksum mismatch. Expected $archiveSha256, got $downloadHash."

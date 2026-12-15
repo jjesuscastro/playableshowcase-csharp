@@ -58,6 +58,10 @@ if ($CreateSingleExe) {
 }
 
 if ($CreateArchive) {
-    Compress-Archive -Path (Join-Path $packageRoot '*') `
+    $archiveItems = @(
+        (Join-Path $packageRoot 'app'),
+        (Join-Path $packageRoot 'Setup.bat')
+    )
+    Compress-Archive -Path $archiveItems `
         -DestinationPath $archivePath -CompressionLevel Fastest -Force
 }
