@@ -10,12 +10,15 @@ namespace PlayableRecorder;
 
 internal sealed class PlayableHtmlPreparer
 {
-    private const int ConversionVersion = 14;
+    private const int ConversionVersion = 15;
     private static readonly Regex EmbeddedMp4 = new(
         "data:(?<kind>audio|video)/mp4;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Mp4Variable = new(
         "\\b(?:var|let|const)\\s+B64\\s*=\\s*\"(?<data>[A-Za-z0-9+/=\\r\\n]+)\"",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex VideoBase64Variable = new(
+        "\\b(?:var|let|const)\\s+VIDEO_BASE64\\s*=\\s*[\"'](?<data>[A-Za-z0-9+/=\\r\\n]+)[\"']",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex EmbeddedMpegAudio = new(
         "data:audio/mpeg;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
@@ -142,6 +145,21 @@ internal sealed class PlayableHtmlPreparer
                     html[(variableMatch.Groups["data"].Index + variableMatch.Groups["data"].Length)..];
                 html = html.Replace("b64ToBlobUrl(B64, \"video/mp4\")", "b64ToBlobUrl(B64, \"video/webm\")", StringComparison.OrdinalIgnoreCase)
                     .Replace("data:video/mp4;base64,\" + B64", "data:video/webm;base64,\" + B64", StringComparison.OrdinalIgnoreCase);
+                changed = true;
+            }
+        }
+
+        if (html.Contains("data:video/mp4;base64,\" + VIDEO_BASE64", StringComparison.OrdinalIgnoreCase))
+        {
+            var variableMatch = VideoBase64Variable.Match(html);
+            if (variableMatch.Success)
+            {
+                preparingVideo?.Invoke();
+                var source = Convert.FromBase64String(variableMatch.Groups["data"].Value);
+                var converted = await ConvertToWebMAsync(source, maxVideoWidth: 720);
+                html = html[..variableMatch.Groups["data"].Index] + Convert.ToBase64String(converted) +
+                    html[(variableMatch.Groups["data"].Index + variableMatch.Groups["data"].Length)..];
+                html = html.Replace("data:video/mp4;base64,\" + VIDEO_BASE64", "data:video/webm;base64,\" + VIDEO_BASE64", StringComparison.OrdinalIgnoreCase);
                 changed = true;
             }
         }
