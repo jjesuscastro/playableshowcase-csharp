@@ -11,11 +11,11 @@ internal sealed class Mp4Recorder : IDisposable
     private readonly object _frameLock = new();
     private readonly object _audioLock = new();
     private readonly Queue<SharedVideoFrame> _pendingVideoFrames = new();
-    private readonly Channel<AudioPacket> _audioPackets = Channel.CreateBounded<AudioPacket>(new BoundedChannelOptions(256)
+    private readonly Channel<AudioPacket> _audioPackets = Channel.CreateUnbounded<AudioPacket>(new UnboundedChannelOptions
     {
-        FullMode = BoundedChannelFullMode.DropOldest,
         SingleReader = true,
-        SingleWriter = false
+        SingleWriter = false,
+        AllowSynchronousContinuations = false
     });
     private readonly string _outputPath;
     private readonly string _workingDirectory;
