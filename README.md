@@ -23,7 +23,7 @@ Requirements: Windows 10 version 2004 or later and the .NET 10 SDK. The portable
 dotnet run
 ```
 
-Choose **Add HTMLs** to add one or more files to the checklist, then select an item to load it in the preview. Choose **Record** to refresh the page and start a take, interact with the preview, then choose **Stop**. After the MP4 is finalized, choose where to save it. If that dialog is canceled, the recording is kept in your Videos folder under `PlayableShowcase`.
+Choose **Add HTMLs** to add one or more files to the checklist, then select an item to load it in the preview. Choose **Record** to refresh the page and start a take, interact with the preview, then choose **Stop**. After the MP4 is finalized, choose where to save it. If that dialog is canceled, the recording is kept in the local `Videos\PlayableShowcase` folder under your Windows user profile.
 
 ## Build a portable folder
 

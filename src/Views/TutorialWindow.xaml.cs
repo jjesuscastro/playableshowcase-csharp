@@ -20,7 +20,7 @@ public partial class TutorialWindow : Window
         new("STEP 3 OF 7", "Record the playable",
             "Select the HTML you are working on, click Record, then play through to the end. Reach the Win or Lose screen when the game has one. If it has neither, record through its natural ending."),
         new("STEP 4 OF 7", "Stop and save the video",
-            "Click Stop when the run is finished. Choose a name and location in the save dialog. The video is saved as an MP4; the default folder is Videos\\PlayableShowcase."),
+            "Click Stop when the run is finished. Choose a name and location in the save dialog. The video is saved as an MP4; the default folder is your local Videos\\PlayableShowcase folder."),
         new("STEP 5 OF 7", "End task timing",
             "After recording every required video for this HTML, click End on its row. This records the end timestamp for the task."),
         new("STEP 6 OF 7", "Repeat for today's tasks",

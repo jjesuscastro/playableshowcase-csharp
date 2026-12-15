@@ -1103,9 +1103,7 @@ public partial class MainWindow : Window
             if (_surface is not null) await _surface.PausePageAsync();
             FooterLabel.Text = "Recording finished · preparing MP4";
             var completedFile = await _recorder.StopAsync();
-            var videosFolder = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
-                "PlayableShowcase");
+            var videosFolder = GetDefaultVideoSaveFolder();
             Directory.CreateDirectory(videosFolder);
             var lastSaveFolder = GetLastVideoSaveFolder();
             var saveFolder = _recordingChecklistItem?.VideoSaveFolderPath;
@@ -1376,7 +1374,15 @@ public partial class MainWindow : Window
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "PlayableShowcase");
+        return GetDefaultVideoSaveFolder();
+    }
+
+    private static string GetDefaultVideoSaveFolder()
+    {
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrWhiteSpace(userProfile))
+            userProfile = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(userProfile, "Videos", "PlayableShowcase");
     }
 
     private static void SaveLastVideoSaveFolder(string folder)
