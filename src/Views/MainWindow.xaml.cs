@@ -150,6 +150,9 @@ public partial class MainWindow : Window
             // before the first user interaction. Without this Chromium blocks that
             // autoplay while later interaction-triggered SFX still work.
             cefSettings.CefCommandLineArgs["autoplay-policy"] = "no-user-gesture-required";
+            // Mobile browsers hide scrollbar chrome; CEF's desktop default makes
+            // 100vw/100vh playables show artificial scrollbars in the phone preview.
+            cefSettings.CefCommandLineArgs["hide-scrollbars"] = "1";
             cefSettings.EnableAudio();
 #if CEF_SINGLE_FILE
             if (!Cef.Initialize(cefSettings, performDependencyCheck: false))
