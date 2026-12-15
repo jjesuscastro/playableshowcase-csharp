@@ -55,6 +55,13 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "icon.png");
+        if (File.Exists(iconPath))
+        {
+            var appIcon = new BitmapImage(new Uri(iconPath, UriKind.Absolute));
+            Icon = appIcon;
+            AppIconImage.Source = appIcon;
+        }
         var appVersion = typeof(Program).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
             ?.Split('+', 2)[0];

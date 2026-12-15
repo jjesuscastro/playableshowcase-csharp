@@ -5,11 +5,12 @@
     <AssemblyName>PlayableShowcase</AssemblyName>
     <AssemblyTitle>Playable Showcase</AssemblyTitle>
     <Product>Playable Showcase</Product>
-    <Version>1.0.11</Version>
+    <Version>1.0.12</Version>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>src\Assets\icon.ico</ApplicationIcon>
     <PlatformTarget>x64</PlatformTarget>
     <StartupObject>PlayableRecorder.Program</StartupObject>
   </PropertyGroup>
@@ -19,6 +20,8 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="src\Assets\icon.png" Link="icon.png"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="scripts\Install-Update.ps1" LogicalName="PlayableRecorder.Install-Update.ps1" />
     <EmbeddedResource Include="scripts\Clear-Temporary-Files.ps1" LogicalName="PlayableRecorder.Clear-Temporary-Files.ps1" />
     <PackageReference Include="NAudio" Version="3.3.0" />
