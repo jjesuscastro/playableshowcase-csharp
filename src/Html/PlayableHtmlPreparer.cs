@@ -10,7 +10,7 @@ namespace PlayableRecorder;
 
 internal sealed class PlayableHtmlPreparer
 {
-    private const int ConversionVersion = 13;
+    private const int ConversionVersion = 14;
     private static readonly Regex EmbeddedMp4 = new(
         "data:(?<kind>audio|video)/mp4;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -36,6 +36,9 @@ internal sealed class PlayableHtmlPreparer
     private static readonly Regex PackagedPlayablePayload = new(
         "(?<prefix><script\\s+id=[\"']playable-data[\"'][^>]*>)(?<data>[A-Za-z0-9+/=\\r\\n]+)(?<suffix></script>)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex PlayableAssetsPayload = new(
+        "(?<prefix><script\\s+id=[\"']pl-assets[\"'][^>]*>)(?<data>.*?)(?<suffix></script>)",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
     private static readonly Regex CocosZipPayload = new(
         "window\\.__zip\\s*=\\s*[\"'](?<data>[A-Za-z0-9+/=\\r\\n]+)[\"']",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -223,6 +226,18 @@ internal sealed class PlayableHtmlPreparer
             }
         }
 
+        var playableAssets = PlayableAssetsPayload.Match(html);
+        if (playableAssets.Success)
+        {
+            var rewritten = await RewritePlayableVideoAssetsAsync(playableAssets.Groups["data"].Value, preparingVideo);
+            if (rewritten is not null)
+            {
+                var replacement = playableAssets.Groups["prefix"].Value + rewritten + playableAssets.Groups["suffix"].Value;
+                html = html[..playableAssets.Index] + replacement + html[(playableAssets.Index + playableAssets.Length)..];
+                changed = true;
+            }
+        }
+
         var packaged = PackagedPlayablePayload.Match(html);
         if (packaged.Success)
         {
@@ -238,7 +253,7 @@ internal sealed class PlayableHtmlPreparer
         var cocosZip = CocosZipPayload.Match(html);
         if (cocosZip.Success)
         {
-            var rewritten = await RewriteCocosZipAudioAsync(cocosZip.Groups["data"].Value, preparingVideo);
+            var rewritten = await RewriteCocosZipMediaAsync(cocosZip.Groups["data"].Value, preparingVideo);
             if (rewritten is not null)
             {
                 html = html[..cocosZip.Groups["data"].Index] + rewritten +
@@ -259,6 +274,35 @@ internal sealed class PlayableHtmlPreparer
         }
 
         return (html, changed);
+    }
+
+    private static async Task<string?> RewritePlayableVideoAssetsAsync(string encodedAssets, Action? preparingVideo)
+    {
+        JsonObject? assets;
+        try { assets = JsonNode.Parse(encodedAssets) as JsonObject; }
+        catch (System.Text.Json.JsonException) { return null; }
+        if (assets is null) return null;
+
+        var changed = false;
+        foreach (var (name, node) in assets.ToArray())
+        {
+            if (node is not JsonArray asset || asset.Count < 2 ||
+                !string.Equals((string?)asset[0], "video/mp4", StringComparison.OrdinalIgnoreCase) ||
+                (string?)asset[1] is not { } encodedVideo)
+                continue;
+
+            byte[] source;
+            try { source = Convert.FromBase64String(encodedVideo); }
+            catch (FormatException) { continue; }
+
+            preparingVideo?.Invoke();
+            var converted = await ConvertToWebMAsync(source, maxVideoWidth: 720);
+            asset[0] = "video/webm";
+            asset[1] = Convert.ToBase64String(converted);
+            changed = true;
+        }
+
+        return changed ? assets.ToJsonString() : null;
     }
 
     private static async Task<string?> RewriteBrotliPlayableAudioAsync(string encodedPayload, Action? preparingVideo)
@@ -315,7 +359,7 @@ internal sealed class PlayableHtmlPreparer
         return Convert.ToBase64String(packed.ToArray());
     }
 
-    private static async Task<string?> RewriteCocosZipAudioAsync(string encodedArchive, Action? preparingVideo)
+    private static async Task<string?> RewriteCocosZipMediaAsync(string encodedArchive, Action? preparingVideo)
     {
         byte[] zipped;
         try { zipped = Convert.FromBase64String(encodedArchive); }
@@ -348,8 +392,17 @@ internal sealed class PlayableHtmlPreparer
                 using var dataStream = new MemoryStream();
                 await entryStream.CopyToAsync(dataStream);
                 var data = dataStream.ToArray();
+                if (entry.FullName.Equals("__res", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rewrittenResources = await RewriteCocosResourceMapAsync(data, markerIndex, preparingVideo);
+                    if (rewrittenResources is not null)
+                    {
+                        data = rewrittenResources;
+                        changed = true;
+                    }
+                }
                 if (entry.FullName.EndsWith(".m4a", StringComparison.OrdinalIgnoreCase) &&
-                    TryDecodeCocosAudioDataUri(data, markerIndex, out var audio))
+                    TryDecodeCocosMediaDataUri(data, markerIndex, out var audio, out var isAudio) && isAudio)
                 {
                     preparingVideo?.Invoke();
                     var webm = await ConvertToWebMAsync(audio, audioOnly: true);
@@ -376,12 +429,42 @@ internal sealed class PlayableHtmlPreparer
         }
     }
 
-    private static bool TryDecodeCocosAudioDataUri(byte[] data, int markerIndex, out byte[] audio)
+    private static async Task<byte[]?> RewriteCocosResourceMapAsync(byte[] data, int markerIndex, Action? preparingVideo)
     {
-        audio = [];
+        JsonObject? resources;
+        try { resources = JsonNode.Parse(Encoding.UTF8.GetString(data)) as JsonObject; }
+        catch (System.Text.Json.JsonException) { return null; }
+        if (resources is null) return null;
+
+        var changed = false;
+        foreach (var (name, node) in resources.ToArray())
+        {
+            if (!name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                node is not JsonValue value || !value.TryGetValue<string>(out var uri) ||
+                !TryDecodeCocosMediaDataUri(Encoding.UTF8.GetBytes(uri), markerIndex, out var media, out var audio))
+                continue;
+
+            preparingVideo?.Invoke();
+            var webm = await ConvertToWebMAsync(media, audioOnly: audio, maxVideoWidth: audio ? null : 720);
+            var mime = audio ? "data:audio/webm;base64," : "data:video/webm;base64,";
+            resources[name] = JsonValue.Create(InsertAtIndex(mime + Convert.ToBase64String(webm), markerIndex, '5'));
+            changed = true;
+        }
+
+        return changed ? Encoding.UTF8.GetBytes(resources.ToJsonString()) : null;
+    }
+
+    private static bool TryDecodeCocosMediaDataUri(byte[] data, int markerIndex, out byte[] media, out bool isAudio)
+    {
+        media = [];
         var uri = Encoding.UTF8.GetString(data).Trim();
-        const string prefix = "data:audio/mp4;base64";
-        if (!uri.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        const string audioPrefix = "data:audio/mp4;base64";
+        const string videoPrefix = "data:video/mp4;base64";
+        var prefix = uri.StartsWith(audioPrefix, StringComparison.OrdinalIgnoreCase) ? audioPrefix :
+            uri.StartsWith(videoPrefix, StringComparison.OrdinalIgnoreCase) ? videoPrefix : null;
+        isAudio = prefix == audioPrefix;
+        if (prefix is null) return false;
+
         var comma = uri.IndexOf(',');
         if (comma == prefix.Length + 1 && markerIndex == prefix.Length)
         {
@@ -391,7 +474,7 @@ internal sealed class PlayableHtmlPreparer
         if (comma != prefix.Length || !uri.AsSpan(0, comma).Equals(prefix, StringComparison.OrdinalIgnoreCase)) return false;
         try
         {
-            audio = Convert.FromBase64String(uri[(comma + 1)..]);
+            media = Convert.FromBase64String(uri[(comma + 1)..]);
             return true;
         }
         catch (FormatException) { return false; }
