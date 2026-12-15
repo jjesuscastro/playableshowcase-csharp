@@ -10,7 +10,7 @@ namespace PlayableRecorder;
 
 internal sealed class PlayableHtmlPreparer
 {
-    private const int ConversionVersion = 10;
+    private const int ConversionVersion = 11;
     private static readonly Regex EmbeddedMp4 = new(
         "data:(?<kind>audio|video)/mp4;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -19,6 +19,9 @@ internal sealed class PlayableHtmlPreparer
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex EmbeddedMpegAudio = new(
         "data:audio/mpeg;base64,(?<data>[A-Za-z0-9+/=\\r\\n]+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex HowlerM4aFormat = new(
+        @"(?<prefix>format\s*:\s*\[\s*['""])(?<format>m4a)(?<suffix>['""]\s*\])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex FixedCocosContainerSize = new(
         "(?<prefix><div\\s+id=[\"']Cocos2dGameContainer[\"'][^>]*?\\bstyle=[\"'][^\"']*)\\bwidth\\s*:\\s*\\d+px\\s*;\\s*height\\s*:\\s*\\d+px(?<suffix>[^\"']*[\"'])",
@@ -157,6 +160,8 @@ internal sealed class PlayableHtmlPreparer
             }
             output.Append(html, position, html.Length - position);
             html = output.ToString();
+            if (mediaMatches.Cast<Match>().Any(match => match.Groups["kind"].Value.Equals("audio", StringComparison.OrdinalIgnoreCase)))
+                html = HowlerM4aFormat.Replace(html, "$1webm$3");
             changed = true;
         }
 
@@ -299,10 +304,12 @@ internal sealed class PlayableHtmlPreparer
         }
         rewritten.Append(source, position, source.Length - position);
 
+        var rewrittenSource = HowlerM4aFormat.Replace(rewritten.ToString(), "$1webm$3");
+
         using var packed = new MemoryStream();
         using (var brotli = new System.IO.Compression.BrotliStream(
             packed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
-            await brotli.WriteAsync(Encoding.UTF8.GetBytes(rewritten.ToString()));
+            await brotli.WriteAsync(Encoding.UTF8.GetBytes(rewrittenSource));
         return Convert.ToBase64String(packed.ToArray());
     }
 
