@@ -125,7 +125,8 @@ internal sealed class CefHtmlSurface : IDisposable
 
     public CefHtmlSurface()
     {
-        var settings = new BrowserSettings { WindowlessFrameRate = 30 };
+        // CEF's windowless frame rate is a ceiling. Keep enough headroom for either recording target.
+        var settings = new BrowserSettings { WindowlessFrameRate = 60 };
         _browser = new ChromiumWebBrowser(
             "about:blank", settings, automaticallyCreateBrowser: false);
         if (!Cef.GetGlobalRequestContext().RegisterSchemeHandlerFactory("http", "absolute", _localFileHandler))

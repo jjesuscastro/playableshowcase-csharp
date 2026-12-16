@@ -1364,7 +1364,6 @@ public partial class MainWindow : Window
             {
                 if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
                 var fps = FrameRateBox.SelectedIndex == 0 ? 30 : 60;
-                await _surface.SetFrameRateAsync(fps);
                 ResumePlayable();
                 SetBusy("Refreshing playable...");
                 await RefreshHtmlForRecordingAsync();
@@ -1402,7 +1401,6 @@ public partial class MainWindow : Window
             catch (Exception ex)
             {
                 SetBusy(null);
-                if (_surface is not null) await _surface.SetFrameRateAsync(30);
                 _recorder?.Dispose();
                 _recorder = null;
                 _recordingChecklistItem = null;
@@ -1497,7 +1495,6 @@ public partial class MainWindow : Window
             _recordingChecklistItem = null;
             _recordingGameName = null;
             GameNameBox.IsEnabled = true;
-            if (_surface is not null) await _surface.SetFrameRateAsync(30);
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
@@ -1544,7 +1541,6 @@ public partial class MainWindow : Window
             _recordingChecklistItem = null;
             _recordingGameName = null;
             GameNameBox.IsEnabled = true;
-            if (_surface is not null) await _surface.SetFrameRateAsync(30);
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
