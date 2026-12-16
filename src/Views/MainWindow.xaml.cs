@@ -24,7 +24,7 @@ public partial class MainWindow : Window
 {
     private const uint MapVirtualKeyToScanCode = 0;
 
-    [DllImport("user32.dll", ExactSpelling = true)]
+    [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW", ExactSpelling = true)]
     private static extern uint MapVirtualKey(uint virtualKey, uint mapType);
 
     private string? _sourcePath;
@@ -1437,7 +1437,7 @@ public partial class MainWindow : Window
         var virtualKey = KeyInterop.VirtualKeyFromKey(key);
         var message = e.Key == Key.System ? 0x0104 : 0x0100;
         _surface?.SendKey(message, virtualKey, GetKeyMessageFlags(virtualKey, keyUp: false, isSystemKey: e.Key == Key.System));
-        e.Handled = true;
+        e.Handled = !ShouldAllowTextComposition(key, Keyboard.Modifiers);
     }
 
     private void BrowserPreview_PreviewKeyUp(object sender, KeyEventArgs e)
@@ -1452,13 +1452,32 @@ public partial class MainWindow : Window
     private void BrowserPreview_TextInput(object sender, TextCompositionEventArgs e)
     {
         foreach (var character in e.Text)
-            _surface?.SendKey(0x0102, character, 1);
+            _surface?.SendCharacter(character, GetModifiers());
         e.Handled = true;
+    }
+
+    private static bool ShouldAllowTextComposition(Key key, ModifierKeys modifiers)
+    {
+        if ((modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0) return false;
+        return key is not (Key.Back or Key.Tab or Key.Enter or Key.Escape or Key.Delete or Key.Insert or
+            Key.Home or Key.End or Key.PageUp or Key.PageDown or Key.Left or Key.Right or Key.Up or Key.Down or
+            Key.PrintScreen or Key.Pause or Key.CapsLock or Key.NumLock or Key.Scroll or
+            Key.F1 or Key.F2 or Key.F3 or Key.F4 or Key.F5 or Key.F6 or Key.F7 or Key.F8 or
+            Key.F9 or Key.F10 or Key.F11 or Key.F12 or Key.F13 or Key.F14 or Key.F15 or Key.F16 or
+            Key.F17 or Key.F18 or Key.F19 or Key.F20 or Key.F21 or Key.F22 or Key.F23 or Key.F24);
     }
 
     private static int GetKeyMessageFlags(int virtualKey, bool keyUp, bool isSystemKey)
     {
-        uint flags = 1 | ((MapVirtualKey((uint)virtualKey, MapVirtualKeyToScanCode) & 0xFF) << 16);
+        uint scanCode = 0;
+        try
+        {
+            scanCode = MapVirtualKey((uint)virtualKey, MapVirtualKeyToScanCode);
+        }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
+
+        uint flags = 1 | ((scanCode & 0xFF) << 16);
         if (IsExtendedVirtualKey(virtualKey)) flags |= 1u << 24;
         if (isSystemKey) flags |= 1u << 29;
         if (keyUp) flags |= (1u << 30) | (1u << 31);

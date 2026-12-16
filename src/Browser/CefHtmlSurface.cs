@@ -197,6 +197,19 @@ internal sealed class CefHtmlSurface : IDisposable
             _browser.GetBrowser().GetHost().SendKeyEvent(message, virtualKey, flags);
     }
 
+    public void SendCharacter(char character, CefEventFlags modifiers)
+    {
+        if (_browser.IsBrowserInitialized)
+        {
+            _browser.GetBrowser().GetHost().SendKeyEvent(new KeyEvent
+            {
+                Type = KeyEventType.Char,
+                WindowsKeyCode = character,
+                Modifiers = modifiers
+            });
+        }
+    }
+
     private async Task NavigateAsync(Action navigate)
     {
         await InitializeAsync();

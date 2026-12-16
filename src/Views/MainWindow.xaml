@@ -113,7 +113,7 @@
               <Grid>
                 <Image x:Name="BrowserPreview" Stretch="Uniform" Focusable="True" SnapsToDevicePixels="True"
                        MouseMove="BrowserPreview_MouseMove" MouseLeave="BrowserPreview_MouseLeave" MouseDown="BrowserPreview_MouseDown" MouseUp="BrowserPreview_MouseUp" LostMouseCapture="BrowserPreview_LostMouseCapture"
-                       MouseWheel="BrowserPreview_MouseWheel" PreviewKeyDown="BrowserPreview_PreviewKeyDown" PreviewKeyUp="BrowserPreview_PreviewKeyUp" TextInput="BrowserPreview_TextInput" />
+                       MouseWheel="BrowserPreview_MouseWheel" PreviewKeyDown="BrowserPreview_PreviewKeyDown" PreviewKeyUp="BrowserPreview_PreviewKeyUp" PreviewTextInput="BrowserPreview_TextInput" />
                 <Border x:Name="PreviewCtaBanner" HorizontalAlignment="Center" VerticalAlignment="Top"
                         Margin="12,12,12,0" Padding="14,9" CornerRadius="9" Background="#F0202430"
                         BorderBrush="#FF8B6BFF" BorderThickness="1" Visibility="Collapsed"
