@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Compression;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace PlayableRecorder;
@@ -17,6 +18,9 @@ internal static class RedirectScanner
     private static readonly Regex ZipPattern = new(
         "(?:window\\.)?__zip\\s*=\\s*['\\\"](?<data>[A-Za-z0-9+/=\\r\\n]+)['\\\"]",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex AdapterZipPattern = new(
+        """window\.__adapter_zip__\s*(?:\+=|=)\s*["'`](?<data>[A-Za-z0-9+/=\r\n]+)["'`]""",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex DirectCtaPattern = new(
         """(?:mraid\.open|window\.open|openStoreUrl|openURL|ExitApi\.exit|location\.assign|location\.replace)\s*\(\s*['"`](?<url>https?://[^'"`]+)['"`]|(?:window\.)?location(?:\.href)?\s*=\s*['"`](?<url2>https?://[^'"`]+)['"`]""",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -29,6 +33,9 @@ internal static class RedirectScanner
     private static readonly Regex CtaVariablePattern = new(
         """(?:mraid\.open|window\.open|openStoreUrl|openURL|ExitApi\.exit|location\.assign|location\.replace)\s*\(\s*(?<name>[A-Za-z_$][\w$]*)\b|(?:window\.)?location(?:\.href)?\s*=\s*(?<name2>[A-Za-z_$][\w$]*)\b""",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex ForwardLinksPattern = new(
+        """["']?forwardLinks["']?\s*:\s*\{(?<links>[^{}]{0,2048})\}""",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static IReadOnlyList<RedirectLink> Scan(string htmlPath)
     {
@@ -40,6 +47,9 @@ internal static class RedirectScanner
         var zipMatch = ZipPattern.Match(html);
         if (zipMatch.Success)
             AddEmbeddedZipSources(zipMatch.Groups["data"].Value, sources);
+        var adapterZipMatches = AdapterZipPattern.Matches(html);
+        if (adapterZipMatches.Count > 0)
+            AddAdapterZipSource(string.Concat(adapterZipMatches.Select(match => match.Groups["data"].Value)), sources);
 
         var storeLinks = new Dictionary<string, RedirectLink>(StringComparer.OrdinalIgnoreCase);
         var ctaLinks = new Dictionary<string, RedirectLink>(StringComparer.OrdinalIgnoreCase);
@@ -56,6 +66,12 @@ internal static class RedirectScanner
             }
             foreach (Match match in LinkHrefPattern.Matches(source))
                 AddCandidate(match.Groups["url"].Value, ctaLinks, appStoreOnly: false);
+            foreach (Match match in ForwardLinksPattern.Matches(source))
+            {
+                var links = match.Groups["links"].Value;
+                foreach (Match url in UrlPattern.Matches(links))
+                    AddCandidate(url.Value, ctaLinks, appStoreOnly: false);
+            }
 
             var urlsByVariable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (Match assignment in UrlAssignmentPattern.Matches(source))
@@ -109,6 +125,32 @@ internal static class RedirectScanner
         catch (Exception ex) when (ex is FormatException or InvalidDataException or IOException or ArgumentException)
         {
             // A missing or malformed embedded archive does not prevent scanning the outer HTML.
+        }
+    }
+
+    private static void AddAdapterZipSource(string base64, ICollection<string> sources)
+    {
+        try
+        {
+            var bytes = Convert.FromBase64String(base64);
+            if (bytes.Length > MaxArchiveBytes) return;
+
+            using var compressedStream = new MemoryStream(bytes);
+            using var zlibStream = new ZLibStream(compressedStream, CompressionMode.Decompress);
+            using var output = new MemoryStream();
+            var buffer = new byte[81920];
+            int read;
+            while ((read = zlibStream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                if (output.Length + read > MaxArchiveBytes) return;
+                output.Write(buffer, 0, read);
+            }
+
+            sources.Add(Encoding.UTF8.GetString(output.GetBuffer(), 0, checked((int)output.Length)));
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidDataException or IOException or ArgumentException)
+        {
+            // A missing or malformed adapter archive does not prevent scanning the outer HTML.
         }
     }
 

@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _previewCtaBannerTimer;
     private readonly DispatcherTimer _recordingTimer;
     private int _previewCtaBannerGeneration;
+    private int _redirectScanGeneration;
     private bool _cefStarted;
     private bool _isMuted;
     private DateTime _recordingStartedAt;
@@ -56,6 +57,10 @@ public partial class MainWindow : Window
     private TaskCompletionSource<bool>? _toastActionCompletion;
     private string? _sessionFilePath;
     private static readonly JsonSerializerOptions SessionJsonOptions = new() { WriteIndented = true };
+    private static string RecoverySessionPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PlayableRecorder", "session-recovery.json");
+    private bool _hasRecoverySnapshot;
     private static string TutorialSeenPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "PlayableRecorder", "tutorial-seen.flag");
@@ -191,8 +196,17 @@ public partial class MainWindow : Window
                 _loadingChecklistItem = false;
                 UpdateTaskStartAvailability();
                 await LoadChecklistItemAsync(item);
+                FooterLabel.Text = "Ready";
             }
-            FooterLabel.Text = "Ready";
+            else if (File.Exists(RecoverySessionPath))
+            {
+                await TryLoadRecoverySessionAsync();
+            }
+            else
+            {
+                AutoSaveSessionIfAvailable();
+                FooterLabel.Text = "Ready";
+            }
             SetBusy(null);
             return true;
         }
@@ -787,6 +801,8 @@ public partial class MainWindow : Window
         {
             SaveSessionToPath(path);
             _sessionFilePath = path;
+            DeleteRecoverySession();
+            _hasRecoverySnapshot = false;
             _hasUnsavedSessionChanges = false;
             UpdateSessionStateLabel();
             FooterLabel.Text = $"Session saved · {path}";
@@ -815,21 +831,55 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true) return;
 
         RecordingSession session;
-        try
-        {
-            var json = await File.ReadAllTextAsync(dialog.FileName);
-            session = JsonSerializer.Deserialize<RecordingSession>(json, SessionJsonOptions)
-                ?? throw new InvalidDataException("The selected file does not contain a recording session.");
-            if (session.Version != 1)
-                throw new InvalidDataException($"Session version {session.Version} is not supported.");
-            if (session.Items is null)
-                throw new InvalidDataException("The session file does not contain an HTML checklist.");
-        }
+        try { session = await ReadSessionAsync(dialog.FileName); }
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "Unable to load session", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
+
+        await ApplySessionAsync(session, dialog.FileName);
+        DeleteRecoverySession();
+        _hasRecoverySnapshot = false;
+        UpdateSessionStateLabel();
+        var missingFiles = _checklist.Count(item => !File.Exists(item.Path));
+        FooterLabel.Text = missingFiles == 0
+            ? $"Session loaded · {_checklist.Count} HTMLs"
+            : $"Session loaded · {missingFiles} HTML file(s) not found";
+    }
+
+    private static async Task<RecordingSession> ReadSessionAsync(string path)
+    {
+        var json = await File.ReadAllTextAsync(path);
+        var session = JsonSerializer.Deserialize<RecordingSession>(json, SessionJsonOptions)
+            ?? throw new InvalidDataException("The selected file does not contain a recording session.");
+        if (session.Version != 1)
+            throw new InvalidDataException($"Session version {session.Version} is not supported.");
+        if (session.Items is null)
+            throw new InvalidDataException("The session file does not contain an HTML checklist.");
+        return session;
+    }
+
+    private async Task TryLoadRecoverySessionAsync()
+    {
+        try
+        {
+            var session = await ReadSessionAsync(RecoverySessionPath);
+            await ApplySessionAsync(session, RecoverySessionPath, recoverySession: true);
+            _hasRecoverySnapshot = true;
+            UpdateSessionStateLabel();
+            FooterLabel.Text = $"Temporary session restored · {_checklist.Count} HTMLs";
+        }
+        catch (Exception ex)
+        {
+            LogApplicationException("Restoring temporary session", ex);
+            FooterLabel.Text = $"Temporary session could not be restored · {ex.Message}";
+        }
+    }
+
+    private async Task ApplySessionAsync(RecordingSession session, string path, bool recoverySession = false)
+    {
+        _redirectScanGeneration++;
 
         _isApplyingSession = true;
         try
@@ -855,7 +905,7 @@ public partial class MainWindow : Window
                 _ => 0
             };
             FrameRateBox.SelectedIndex = session.FrameRate == 30 ? 0 : 1;
-            _sessionFilePath = dialog.FileName;
+            _sessionFilePath = recoverySession ? null : path;
             UpdateChecklistProgress();
             _hasUnsavedSessionChanges = false;
             UpdateSessionStateLabel();
@@ -883,6 +933,7 @@ public partial class MainWindow : Window
         }
         else
         {
+            _redirectScanGeneration++;
             _sourcePath = null;
             OpenExternalButton.IsEnabled = false;
             _redirectLinks = [];
@@ -894,10 +945,13 @@ public partial class MainWindow : Window
             }
         }
 
-        var missingFiles = _checklist.Count(item => !File.Exists(item.Path));
-        FooterLabel.Text = missingFiles == 0
-            ? $"Session loaded · {_checklist.Count} HTMLs"
-            : $"Session loaded · {missingFiles} HTML file(s) not found";
+        if (!recoverySession)
+        {
+            var missingFiles = _checklist.Count(item => !File.Exists(item.Path));
+            FooterLabel.Text = missingFiles == 0
+                ? $"Session loaded · {_checklist.Count} HTMLs"
+                : $"Session loaded · {missingFiles} HTML file(s) not found";
+        }
     }
 
     private void SaveSessionToPath(string path)
@@ -943,7 +997,8 @@ public partial class MainWindow : Window
     {
         SessionStateLabel.Text = _hasUnsavedSessionChanges
             ? "Unsaved changes"
-            : _sessionFilePath is null ? "No session saved" : "Session saved";
+            : _sessionFilePath is not null ? "Session saved"
+            : _hasRecoverySnapshot ? "Recovery autosaved" : "No session saved";
         SessionStateLabel.Foreground = _hasUnsavedSessionChanges
             ? (System.Windows.Media.Brush)FindResource("AccentHoverBrush")
             : (System.Windows.Media.Brush)FindResource("TextMutedBrush");
@@ -951,10 +1006,12 @@ public partial class MainWindow : Window
 
     private void AutoSaveSessionIfAvailable()
     {
-        if (_isApplyingSession || _sessionFilePath is null) return;
+        if (_isApplyingSession) return;
+        var path = _sessionFilePath ?? RecoverySessionPath;
         try
         {
-            SaveSessionToPath(_sessionFilePath);
+            SaveSessionToPath(path);
+            if (_sessionFilePath is null) _hasRecoverySnapshot = true;
             _hasUnsavedSessionChanges = false;
             UpdateSessionStateLabel();
         }
@@ -962,6 +1019,13 @@ public partial class MainWindow : Window
         {
             FooterLabel.Text = $"Session autosave failed · {ex.Message}";
         }
+    }
+
+    private static void DeleteRecoverySession()
+    {
+        try { File.Delete(RecoverySessionPath); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private void CopyTimestamps_Click(object sender, RoutedEventArgs e)
@@ -979,10 +1043,13 @@ public partial class MainWindow : Window
 
     private async Task LoadChecklistItemAsync(HtmlChecklistItem item)
     {
+        var scanGeneration = ++_redirectScanGeneration;
+        var previewLoaded = false;
         try
         {
             if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
             _loadingChecklistItem = true;
+            _sourcePath = null;
             _redirectLinks = [];
             OpenRedirectButton.IsEnabled = false;
             OpenButton.IsEnabled = false;
@@ -993,8 +1060,8 @@ public partial class MainWindow : Window
             SetBusy("Loading preview...");
             await _surface.LoadFileAsync(item.Path, _useAbsoluteHtmlHandler);
             _sourcePath = item.Path;
-            _redirectLinks = await Task.Run(() => RedirectScanner.Scan(item.Path));
             FooterLabel.Text = $"Loaded · {_sourcePath}";
+            previewLoaded = true;
         }
         catch (Exception ex)
         {
@@ -1008,7 +1075,27 @@ public partial class MainWindow : Window
             OpenButton.IsEnabled = true;
             RecordButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
-            OpenRedirectButton.IsEnabled = _redirectLinks.Count > 0;
+            OpenRedirectButton.IsEnabled = false;
+        }
+
+        if (previewLoaded) _ = ScanRedirectLinksAsync(item, scanGeneration);
+    }
+
+    private async Task ScanRedirectLinksAsync(HtmlChecklistItem item, int scanGeneration)
+    {
+        try
+        {
+            var links = await Task.Run(() => RedirectScanner.Scan(item.Path));
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (scanGeneration != _redirectScanGeneration) return;
+                _redirectLinks = links;
+                OpenRedirectButton.IsEnabled = links.Count > 0;
+            });
+        }
+        catch (Exception ex)
+        {
+            LogApplicationException($"Scanning redirect links: {item.Path}", ex);
         }
     }
 
@@ -1153,6 +1240,7 @@ public partial class MainWindow : Window
         if (ChecklistList.SelectedItem is HtmlChecklistItem next) await LoadChecklistItemAsync(next);
         else
         {
+            _redirectScanGeneration++;
             _sourcePath = null;
             OpenExternalButton.IsEnabled = false;
             _redirectLinks = [];
