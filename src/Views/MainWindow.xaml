@@ -123,7 +123,7 @@
                     <TranslateTransform x:Name="PreviewCtaBannerTransform" Y="-64" />
                   </Border.RenderTransform>
                   <StackPanel>
-                    <TextBlock Text="CTA TRIGGERED" Foreground="White" FontWeight="Bold" FontSize="11"
+                    <TextBlock Text="CTA / REDIRECT ATTEMPTED" Foreground="White" FontWeight="Bold" FontSize="11"
                                HorizontalAlignment="Center" />
                     <TextBlock x:Name="PreviewCtaBannerDestination" Foreground="#FFB6BBD0" FontSize="9"
                                HorizontalAlignment="Center" Margin="0,2,0,0" Visibility="Collapsed" />
@@ -165,6 +165,9 @@
             <Button x:Name="RefreshHtmlButton" Content="Refresh HTML" Click="RefreshHtml_Click" Padding="10,7" FontSize="11" Margin="0,0,0,12" />
             <Button x:Name="OpenExternalButton" Content="Open in default browser" Click="OpenExternal_Click"
                     IsEnabled="False" Padding="10,7" FontSize="11" Margin="0,0,0,12" />
+            <Button x:Name="OpenRedirectButton" Content="Open redirect" Click="OpenRedirect_Click"
+                    IsEnabled="False" Padding="10,7" FontSize="11" Margin="0,0,0,12"
+                    ToolTip="Opens CTA links or navigation destinations found in this HTML" />
             <DockPanel>
               <Button x:Name="MuteButton" Content="Mute" Click="ToggleMute_Click" Padding="9,5" FontSize="11" Margin="0,0,8,0" />
               <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="100" Width="92" Height="24" Style="{StaticResource VolumeSliderStyle}" VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged" ToolTip="Preview and recording audio volume" />

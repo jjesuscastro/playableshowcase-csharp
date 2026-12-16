@@ -16,12 +16,19 @@ using System.Windows.Threading;
 using System.Text.Json;
 using System.Reflection;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace PlayableRecorder;
 
 public partial class MainWindow : Window
 {
+    private const uint MapVirtualKeyToScanCode = 0;
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern uint MapVirtualKey(uint virtualKey, uint mapType);
+
     private string? _sourcePath;
+    private IReadOnlyList<RedirectLink> _redirectLinks = [];
     private Mp4Recorder? _recorder;
     private bool _previewPointerCaptured;
     private MouseButtonType _previewCapturedButton;
@@ -256,27 +263,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowBlockedToast(string kind, string url)
+    private void ShowBlockedToast(string _, string url)
     {
-        if (kind is "MRAID CTA" or "Popup" or "Link")
-        {
-            Dispatcher.BeginInvoke(() => ShowPreviewCtaBanner(url));
-            return;
-        }
-
-        Dispatcher.BeginInvoke(() =>
-        {
-            var destination = string.Empty;
-            if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
-                destination = uri.IsAbsoluteUri && !string.IsNullOrWhiteSpace(uri.Host) ? uri.Host : uri.Scheme;
-            else if (!string.IsNullOrWhiteSpace(url))
-                destination = url;
-            if (destination.Length > 40) destination = destination[..37] + "…";
-
-            ShowToast(string.IsNullOrEmpty(destination)
-                ? $"{kind} blocked"
-                : $"{kind} blocked · {destination}");
-        });
+        Dispatcher.BeginInvoke(() => ShowPreviewCtaBanner(url));
     }
 
     private void ShowPreviewCtaBanner(string url)
@@ -896,6 +885,8 @@ public partial class MainWindow : Window
         {
             _sourcePath = null;
             OpenExternalButton.IsEnabled = false;
+            _redirectLinks = [];
+            OpenRedirectButton.IsEnabled = false;
             if (_surface is not null)
             {
                 ResumePlayable();
@@ -992,6 +983,8 @@ public partial class MainWindow : Window
         {
             if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
             _loadingChecklistItem = true;
+            _redirectLinks = [];
+            OpenRedirectButton.IsEnabled = false;
             OpenButton.IsEnabled = false;
             RecordButton.IsEnabled = false;
             OpenExternalButton.IsEnabled = false;
@@ -1000,6 +993,7 @@ public partial class MainWindow : Window
             SetBusy("Loading preview...");
             await _surface.LoadFileAsync(item.Path, _useAbsoluteHtmlHandler);
             _sourcePath = item.Path;
+            _redirectLinks = await Task.Run(() => RedirectScanner.Scan(item.Path));
             FooterLabel.Text = $"Loaded · {_sourcePath}";
         }
         catch (Exception ex)
@@ -1014,6 +1008,7 @@ public partial class MainWindow : Window
             OpenButton.IsEnabled = true;
             RecordButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
+            OpenRedirectButton.IsEnabled = _redirectLinks.Count > 0;
         }
     }
 
@@ -1023,6 +1018,7 @@ public partial class MainWindow : Window
         OpenButton.IsEnabled = false;
         RefreshHtmlButton.IsEnabled = false;
         OpenExternalButton.IsEnabled = false;
+        OpenRedirectButton.IsEnabled = false;
         RecordButton.IsEnabled = false;
         try
         {
@@ -1041,6 +1037,7 @@ public partial class MainWindow : Window
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
+            OpenRedirectButton.IsEnabled = _redirectLinks.Count > 0;
             RecordButton.IsEnabled = true;
         }
     }
@@ -1059,6 +1056,52 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "Unable to open HTML in the default browser", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OpenRedirect_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null || _redirectLinks.Count == 0) return;
+        if (_redirectLinks.Count == 1)
+        {
+            OpenRedirectUrl(_redirectLinks[0].Url);
+            return;
+        }
+
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("DarkRedirectContextMenuStyle"),
+            Background = new SolidColorBrush(Color.FromRgb(25, 29, 39)),
+            Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(52, 57, 71)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(4)
+        };
+        foreach (var link in _redirectLinks)
+        {
+            var item = new MenuItem { Header = $"{link.Host} · {link.Url}", ToolTip = link.Url, Tag = link.Url };
+            item.Click += (_, _) => OpenRedirectUrl((string)item.Tag);
+            menu.Items.Add(item);
+        }
+        menu.PlacementTarget = OpenRedirectButton;
+        menu.IsOpen = true;
+    }
+
+    private void OpenRedirectUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Unable to open redirect in the default browser", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -1112,6 +1155,8 @@ public partial class MainWindow : Window
         {
             _sourcePath = null;
             OpenExternalButton.IsEnabled = false;
+            _redirectLinks = [];
+            OpenRedirectButton.IsEnabled = false;
             if (_surface is not null) { ResumePlayable(); await _surface.LoadHtmlAsync(DemoHtml); }
             FooterLabel.Text = "Ready";
         }
@@ -1154,6 +1199,7 @@ public partial class MainWindow : Window
                 OpenButton.IsEnabled = false;
                 RefreshHtmlButton.IsEnabled = false;
                 OpenExternalButton.IsEnabled = false;
+                OpenRedirectButton.IsEnabled = false;
                 using var firstFrame = _surface.GetLatestFrame()
                     ?? throw new InvalidOperationException("The HTML surface has not rendered its first frame yet.");
                 SetBusy("Starting recording...");
@@ -1188,6 +1234,7 @@ public partial class MainWindow : Window
                 OpenButton.IsEnabled = true;
                 RefreshHtmlButton.IsEnabled = true;
                 OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
+                OpenRedirectButton.IsEnabled = _redirectLinks.Count > 0;
                 MessageBox.Show(this, ex.Message, "Unable to start recording", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             return;
@@ -1277,6 +1324,7 @@ public partial class MainWindow : Window
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
+            OpenRedirectButton.IsEnabled = _redirectLinks.Count > 0;
             RecordButton.Content = "●  Record";
             RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
             RecordButton.IsEnabled = true;
@@ -1323,6 +1371,7 @@ public partial class MainWindow : Window
             OpenButton.IsEnabled = true;
             RefreshHtmlButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
+            OpenRedirectButton.IsEnabled = _redirectLinks.Count > 0;
             RecordButton.Content = "●  Record";
             RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
             RecordButton.IsEnabled = true;
@@ -1385,23 +1434,40 @@ public partial class MainWindow : Window
     private void BrowserPreview_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        _surface?.SendKey(0x0100, KeyInterop.VirtualKeyFromKey(key), 1);
+        var virtualKey = KeyInterop.VirtualKeyFromKey(key);
+        var message = e.Key == Key.System ? 0x0104 : 0x0100;
+        _surface?.SendKey(message, virtualKey, GetKeyMessageFlags(virtualKey, keyUp: false, isSystemKey: e.Key == Key.System));
         e.Handled = true;
     }
 
     private void BrowserPreview_PreviewKeyUp(object sender, KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        _surface?.SendKey(0x0101, KeyInterop.VirtualKeyFromKey(key), unchecked((int)0xC0000001));
+        var virtualKey = KeyInterop.VirtualKeyFromKey(key);
+        var message = e.Key == Key.System ? 0x0105 : 0x0101;
+        _surface?.SendKey(message, virtualKey, GetKeyMessageFlags(virtualKey, keyUp: true, isSystemKey: e.Key == Key.System));
         e.Handled = true;
     }
 
     private void BrowserPreview_TextInput(object sender, TextCompositionEventArgs e)
     {
         foreach (var character in e.Text)
-            _surface?.SendKey(0x0102, character, 0);
+            _surface?.SendKey(0x0102, character, 1);
         e.Handled = true;
     }
+
+    private static int GetKeyMessageFlags(int virtualKey, bool keyUp, bool isSystemKey)
+    {
+        uint flags = 1 | ((MapVirtualKey((uint)virtualKey, MapVirtualKeyToScanCode) & 0xFF) << 16);
+        if (IsExtendedVirtualKey(virtualKey)) flags |= 1u << 24;
+        if (isSystemKey) flags |= 1u << 29;
+        if (keyUp) flags |= (1u << 30) | (1u << 31);
+        return unchecked((int)flags);
+    }
+
+    private static bool IsExtendedVirtualKey(int virtualKey) => virtualKey is
+        0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or
+        0x2D or 0x2E or 0x2C or 0x5B or 0x5C or 0x5D or 0x6F or 0x90 or 0xA3 or 0xA5;
 
     private (int X, int Y) GetBrowserPoint(Point point)
     {
