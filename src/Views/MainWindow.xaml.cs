@@ -672,6 +672,31 @@ public partial class MainWindow : Window
         return !_hasUnsavedSessionChanges;
     }
 
+    private bool ConfirmNewSessionCanReplaceCurrent()
+    {
+        var hasTemporarySessionContent = _sessionFilePath is null && HasCurrentSessionContent();
+        if (!_hasUnsavedSessionChanges && !hasTemporarySessionContent) return true;
+
+        var message = _sessionFilePath is null
+            ? "The current session is only saved temporarily. Save it as a named session before starting a new session?"
+            : "The current session has unsaved changes. Save them before starting a new session?";
+        var choice = MessageBox.Show(this, message,
+            "Start new session", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+        if (choice == MessageBoxResult.Cancel) return false;
+        if (choice == MessageBoxResult.No) return true;
+
+        SaveSession_Click(this, new RoutedEventArgs());
+        return _sessionFilePath is not null && !_hasUnsavedSessionChanges;
+    }
+
+    private bool HasCurrentSessionContent() =>
+        _checklist.Count > 0 ||
+        !string.IsNullOrWhiteSpace(GameNameBox.Text) ||
+        !string.Equals(IterationBox.Text, "01", StringComparison.Ordinal) ||
+        (RecordingDatePicker.SelectedDate?.Date is DateTime date && date != DateTime.Today) ||
+        OutcomeBox.SelectedIndex != 0 ||
+        FrameRateBox.SelectedIndex != 1;
+
     private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
@@ -951,6 +976,69 @@ public partial class MainWindow : Window
             FooterLabel.Text = missingFiles == 0
                 ? $"Session loaded · {_checklist.Count} HTMLs"
                 : $"Session loaded · {missingFiles} HTML file(s) not found";
+        }
+    }
+
+    private async void NewSession_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null || _loadingChecklistItem)
+        {
+            ShowToast("Stop the recording or wait for the current HTML to finish loading before starting a new session.", warning: true);
+            return;
+        }
+        if (!ConfirmNewSessionCanReplaceCurrent()) return;
+
+        SetBusy("Starting new session...");
+        _redirectScanGeneration++;
+        _loadingChecklistItem = true;
+        _isApplyingSession = true;
+        try
+        {
+            _checklist.Clear();
+            ChecklistList.SelectedItem = null;
+            GameNameBox.Text = string.Empty;
+            IterationBox.Text = "01";
+            RecordingDatePicker.SelectedDate = DateTime.Today;
+            OutcomeBox.SelectedIndex = 0;
+            FrameRateBox.SelectedIndex = 1;
+        }
+        finally
+        {
+            _isApplyingSession = false;
+            _loadingChecklistItem = false;
+        }
+
+        _sourcePath = null;
+        _redirectLinks = [];
+        OpenExternalButton.IsEnabled = false;
+        OpenRedirectButton.IsEnabled = false;
+        OpenButton.IsEnabled = true;
+        RefreshHtmlButton.IsEnabled = true;
+        RecordButton.IsEnabled = true;
+        _sessionFilePath = null;
+        _hasUnsavedSessionChanges = false;
+        _hasRecoverySnapshot = false;
+        DeleteRecoverySession();
+        UpdateChecklistProgress();
+        UpdateSessionStateLabel();
+
+        try
+        {
+            if (_surface is not null)
+            {
+                ResumePlayable();
+                await _surface.LoadHtmlAsync(DemoHtml);
+            }
+            FooterLabel.Text = "New session";
+        }
+        catch (Exception ex)
+        {
+            LogApplicationException("Starting new session", ex);
+            FooterLabel.Text = $"New session · playable reset failed · {ex.Message}";
+        }
+        finally
+        {
+            SetBusy(null);
         }
     }
 
@@ -1307,7 +1395,8 @@ public partial class MainWindow : Window
                 RecordingTimerLabel.Text = FormatRecordingDuration(_recorder.Elapsed);
                 RecordingTimerLabel.Visibility = Visibility.Visible;
                 _recordingTimer.Start();
-                FooterLabel.Text = $"Recording · {fps} fps · native 1080 × 1920";
+                FooterLabel.Text = $"Recording · {fps} fps · quality {_recorder.EncoderQuality} · native 1080 × 1920 · " +
+                    (_recorder.UsesHardwareEncoding ? "hardware encoder" : "software encoder");
                 SetBusy(null);
             }
             catch (Exception ex)

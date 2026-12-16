@@ -125,7 +125,7 @@ internal sealed class CefHtmlSurface : IDisposable
 
     public CefHtmlSurface()
     {
-        var settings = new BrowserSettings { WindowlessFrameRate = 60 };
+        var settings = new BrowserSettings { WindowlessFrameRate = 30 };
         _browser = new ChromiumWebBrowser(
             "about:blank", settings, automaticallyCreateBrowser: false);
         if (!Cef.GetGlobalRequestContext().RegisterSchemeHandlerFactory("http", "absolute", _localFileHandler))

@@ -8,6 +8,9 @@ namespace PlayableRecorder;
 
 internal sealed class Mp4Recorder : IDisposable
 {
+    private const int DefaultEncoderQuality = 85;
+    private static readonly SemaphoreSlim HardwareEncoderProbeLock = new(1, 1);
+    private static bool? _hardwareEncodingAvailable;
     private readonly object _frameLock = new();
     private readonly object _audioLock = new();
     private readonly Queue<SharedVideoFrame> _pendingVideoFrames = new();
@@ -27,6 +30,8 @@ internal sealed class Mp4Recorder : IDisposable
     private readonly int _frameByteCount;
     private readonly Process _videoEncoder;
     private readonly Task<string> _videoEncoderErrors;
+    public bool UsesHardwareEncoding { get; }
+    public int EncoderQuality { get; }
     private readonly WasapiRecorder _audioCapture;
     private readonly WaveFileWriter _audioWriter;
     private readonly TaskCompletionSource _audioStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -42,7 +47,8 @@ internal sealed class Mp4Recorder : IDisposable
 
     private Mp4Recorder(
         string outputPath, string workingDirectory, int fps, int width, int height,
-        WasapiRecorder audioCapture, WaveFileWriter audioWriter, Process videoEncoder)
+        WasapiRecorder audioCapture, WaveFileWriter audioWriter, Process videoEncoder,
+        bool usesHardwareEncoding, int encoderQuality)
     {
         _outputPath = outputPath;
         _workingDirectory = workingDirectory;
@@ -56,9 +62,12 @@ internal sealed class Mp4Recorder : IDisposable
         _audioWriter = audioWriter;
         _videoEncoder = videoEncoder;
         _videoEncoderErrors = videoEncoder.StandardError.ReadToEndAsync();
+        UsesHardwareEncoding = usesHardwareEncoding;
+        EncoderQuality = encoderQuality;
     }
 
-    public static async Task<Mp4Recorder> CreateAsync(uint browserProcessId, int fps, SharedVideoFrame firstFrame)
+    public static async Task<Mp4Recorder> CreateAsync(
+        uint browserProcessId, int fps, SharedVideoFrame firstFrame)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
             throw new PlatformNotSupportedException("HTML audio process-loopback capture requires Windows 10 version 2004 or later.");
@@ -69,12 +78,27 @@ internal sealed class Mp4Recorder : IDisposable
         if (firstFrame.Length < frameByteCount)
             throw new ArgumentException("The initial browser frame is smaller than the 1080×1920 capture surface.", nameof(firstFrame));
 
+        const int encoderQuality = DefaultEncoderQuality;
         var workDir = Path.Combine(Path.GetTempPath(), "PlayableRecorder", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workDir);
         var audioPath = Path.Combine(workDir, "audio.wav");
         var outputPath = Path.Combine(workDir, "recording.mp4");
         var encodedVideoPath = Path.Combine(workDir, "video.h264");
-        var videoEncoder = StartVideoEncoder(encodedVideoPath, fps, width, height);
+        var useHardwareEncoding = await PreferHardwareEncodingAsync(fps, width, height,
+            encoderQuality, firstFrame);
+        Process videoEncoder;
+        try
+        {
+            videoEncoder = StartVideoEncoder(encodedVideoPath, fps, width, height,
+                encoderQuality, useHardwareEncoding);
+        }
+        catch when (useHardwareEncoding)
+        {
+            useHardwareEncoding = false;
+            _hardwareEncodingAvailable = false;
+            videoEncoder = StartVideoEncoder(encodedVideoPath, fps, width, height,
+                encoderQuality, hardwareEncoding: false);
+        }
         WasapiRecorder? audioCapture = null;
         WaveFileWriter? audioWriter = null;
         Mp4Recorder? recorder = null;
@@ -85,7 +109,7 @@ internal sealed class Mp4Recorder : IDisposable
                 .BuildAsync();
             audioWriter = new WaveFileWriter(audioPath, audioCapture.WaveFormat);
             var activeRecorder = recorder = new Mp4Recorder(outputPath, workDir, fps, width, height,
-                audioCapture, audioWriter, videoEncoder);
+                audioCapture, audioWriter, videoEncoder, useHardwareEncoding, encoderQuality);
             audioCapture.DataAvailable += (buffer, flags, _, qpcPosition) => activeRecorder.OnAudioDataAvailable(buffer, flags, qpcPosition);
             audioCapture.RecordingStopped += (_, args) =>
             {
@@ -350,7 +374,54 @@ internal sealed class Mp4Recorder : IDisposable
             ?? throw new FileNotFoundException("FFmpeg is missing from the application folder. Rebuild the project to restore its bundled encoder.");
     }
 
-    private static Process StartVideoEncoder(string encodedPath, int fps, int width, int height)
+    private static async Task<bool> PreferHardwareEncodingAsync(
+        int fps, int width, int height, int quality, SharedVideoFrame sampleFrame)
+    {
+        if (_hardwareEncodingAvailable.HasValue) return _hardwareEncodingAvailable.Value;
+
+        await HardwareEncoderProbeLock.WaitAsync();
+        Process? probe = null;
+        Task<string>? probeErrors = null;
+        try
+        {
+            if (_hardwareEncodingAvailable.HasValue) return _hardwareEncodingAvailable.Value;
+
+            probe = StartVideoEncoder("NUL", fps, width, height, quality, hardwareEncoding: true, probeOnly: true);
+            probeErrors = probe.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await probe.StandardInput.BaseStream.WriteAsync(
+                sampleFrame.Buffer.AsMemory(0, checked(width * height * 4)), timeout.Token);
+            probe.StandardInput.Close();
+            await probe.WaitForExitAsync(timeout.Token);
+            _hardwareEncodingAvailable = probe.ExitCode == 0;
+            await probeErrors;
+        }
+        catch
+        {
+            _hardwareEncodingAvailable = false;
+            try
+            {
+                if (probe is { HasExited: false }) probe.Kill(entireProcessTree: true);
+                if (probe is not null) await probe.WaitForExitAsync();
+            }
+            catch { }
+            if (probeErrors is not null)
+            {
+                try { await probeErrors; } catch { }
+            }
+        }
+        finally
+        {
+            probe?.Dispose();
+            HardwareEncoderProbeLock.Release();
+        }
+
+        return _hardwareEncodingAvailable ?? false;
+    }
+
+    private static Process StartVideoEncoder(
+        string encodedPath, int fps, int width, int height, int quality,
+        bool hardwareEncoding, bool probeOnly = false)
     {
         var startInfo = new ProcessStartInfo(FindFfmpeg())
         {
@@ -360,13 +431,20 @@ internal sealed class Mp4Recorder : IDisposable
             RedirectStandardError = true,
             WorkingDirectory = AppContext.BaseDirectory
         };
-        foreach (var argument in new[]
+        var arguments = new List<string>
         {
             "-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pixel_format", "bgra",
             "-video_size", $"{width}x{height}", "-framerate", fps.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "-i", "pipe:0", "-an", "-c:v", "h264_mf", "-rate_control", "quality", "-scenario", "archive",
-            "-quality", "100", "-pix_fmt", "yuv420p", "-f", "h264", encodedPath
-        }) startInfo.ArgumentList.Add(argument);
+            "-i", "pipe:0"
+        };
+        if (probeOnly) arguments.AddRange(["-frames:v", "1"]);
+        arguments.AddRange([
+            "-an", "-c:v", "h264_mf", "-hw_encoding", hardwareEncoding ? "1" : "0",
+            "-rate_control", "quality", "-scenario", "archive", "-quality",
+            quality.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "-pix_fmt", "yuv420p", "-f", "h264", encodedPath
+        ]);
+        foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
         return Process.Start(startInfo) ?? throw new InvalidOperationException("FFmpeg video encoder could not be started.");
     }
 

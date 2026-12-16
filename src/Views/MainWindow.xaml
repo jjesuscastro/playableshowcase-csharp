@@ -37,6 +37,8 @@
 
     <Menu Grid.Row="1" Background="#FF10131A" Foreground="#FFF2F3F7" Padding="8,2">
       <MenuItem Header="_File">
+        <MenuItem Header="_New Session" Click="NewSession_Click" />
+        <Separator />
         <MenuItem Header="_Save Session" InputGestureText="Ctrl+S" Click="SaveSession_Click" />
         <MenuItem Header="_Load Session" InputGestureText="Ctrl+O" Click="LoadSession_Click" />
         <MenuItem Header="Add _HTMLs" InputGestureText="Ctrl+Shift+O" Click="OpenHtml_Click" />
