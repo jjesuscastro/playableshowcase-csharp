@@ -126,6 +126,11 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
         if (CanEndTask) TaskEndedAt = time;
     }
 
+    public void EndTaskForRecording(DateTime time)
+    {
+        if (TaskStartedAt.HasValue && !TaskEndedAt.HasValue) TaskEndedAt = time;
+    }
+
     public bool IsCompleted
     {
         get => _isCompleted;

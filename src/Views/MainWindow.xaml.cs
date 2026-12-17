@@ -1379,14 +1379,20 @@ public partial class MainWindow : Window
                     ?? throw new InvalidOperationException("The HTML surface has not rendered its first frame yet.");
                 SetBusy("Starting recording...");
                 _recorder = await Mp4Recorder.CreateAsync((uint)Environment.ProcessId, fps, firstFrame);
-                if (_recordingChecklistItem is { TaskStartedAt: null, TaskEndedAt: null } item)
+                if (_recordingChecklistItem is { } item)
                 {
-                    item.StartTask(_recordingStartedAt);
-                    if (item.TaskStartedAt.HasValue)
+                    foreach (var activeTask in _checklist.Where(candidate =>
+                                 candidate.TaskStartedAt.HasValue && !candidate.TaskEndedAt.HasValue &&
+                                 !ReferenceEquals(candidate, item)))
                     {
-                        UpdateTaskStartAvailability();
-                        MarkSessionChanged();
+                        activeTask.EndTaskForRecording(_recordingStartedAt);
                     }
+
+                    UpdateTaskStartAvailability();
+                    if (item.TaskStartedAt is null || item.TaskEndedAt.HasValue)
+                        item.StartTask(_recordingStartedAt);
+                    UpdateTaskStartAvailability();
+                    MarkSessionChanged();
                 }
                 RecordButton.Content = "■  Stop";
                 RecordButton.Background = System.Windows.Media.Brushes.DarkRed;
