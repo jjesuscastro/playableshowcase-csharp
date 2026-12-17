@@ -206,6 +206,36 @@ internal sealed class CefHtmlSurface : IDisposable
         await _firstFrame.Task.WaitAsync(TimeSpan.FromSeconds(15));
     }
 
+    public async Task ReloadAsync(bool clearSessionStorage)
+    {
+        await InitializeAsync();
+        SetHidden(false);
+
+        if (clearSessionStorage)
+        {
+            try { await _browser.EvaluateScriptAsync("window.sessionStorage.clear();"); }
+            catch { /* Some local documents do not expose session storage. */ }
+        }
+
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<LoadingStateChangedEventArgs>? handler = null;
+        handler = (_, args) =>
+        {
+            if (!args.IsLoading) loaded.TrySetResult();
+        };
+        _browser.LoadingStateChanged += handler;
+        try
+        {
+            _browser.GetBrowser().Reload(ignoreCache: true);
+            await loaded.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await WaitForFrameAsync();
+        }
+        finally
+        {
+            _browser.LoadingStateChanged -= handler;
+        }
+    }
+
     public bool CopyLatestFrameTo(WriteableBitmap bitmap)
     {
         using var frame = GetLatestFrame();

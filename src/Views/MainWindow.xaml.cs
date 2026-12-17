@@ -403,6 +403,7 @@ public partial class MainWindow : Window
         else
         {
             await _surface.LoadFileAsync(_sourcePath, _useAbsoluteHtmlHandler);
+            await _surface.ReloadAsync(clearSessionStorage: true);
         }
     }
 
@@ -455,7 +456,8 @@ public partial class MainWindow : Window
         }
 
         ShowToast($"Switched to {modeName}; reloading the current HTML.");
-        RefreshHtml_Click(this, new RoutedEventArgs());
+        if (ChecklistList.SelectedItem is HtmlChecklistItem currentItem)
+            await LoadChecklistItemAsync(currentItem);
     }
 
     private void UpdateHtmlLoadingModeMenu()
