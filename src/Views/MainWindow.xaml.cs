@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private AudioOutputDevice? _selectedAudioOutput;
     private string? _audioOutputRouterError;
     private readonly DispatcherTimer _audioOutputRefreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _automaticUpdateCheckTimer = new() { Interval = TimeSpan.FromMinutes(30) };
     private readonly DispatcherTimer _timestampCopyFeedbackTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private Button? _timestampCopyFeedbackButton;
     private object? _timestampCopyFeedbackOriginalContent;
@@ -79,6 +80,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _timestampCopyFeedbackTimer.Tick += (_, _) => RestoreTimestampCopyFeedback();
+        _automaticUpdateCheckTimer.Tick += async (_, _) => await CheckForUpdatesAsync(manual: false);
         _audioOutputRefreshTimer.Tick += (_, _) =>
         {
             try { _audioOutputRouter?.RefreshProcessRoutes(); }
@@ -149,11 +151,13 @@ public partial class MainWindow : Window
             if (updateError is not null)
                 ShowToast($"The update failed and the previous version was restored. {updateError}", warning: true, durationSeconds: 0);
 
+            _automaticUpdateCheckTimer.Start();
             if (updateError is null) _ = CheckForUpdatesAsync(manual: false);
         };
         Closed += (_, _) =>
         {
             _audioOutputRefreshTimer.Stop();
+            _automaticUpdateCheckTimer.Stop();
             _audioOutputRouter?.Dispose();
             _recordingTimer.Stop();
             _toastTimer?.Stop();
