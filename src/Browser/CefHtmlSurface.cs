@@ -24,6 +24,8 @@ internal sealed class CefHtmlSurface : IDisposable
         "PlayableRecorder", "temp", "video-preview");
     private readonly object _frameLock = new();
     private SharedVideoFrame? _latestFrame;
+    private long _frameSequence;
+    private long _lastCopiedPreviewSequence = -1;
     private string? _videoPreviewHtmlPath;
     private readonly HashSet<string> _temporaryVideoPreviewHtmlPaths = [];
     private readonly TaskCompletionSource _browserInitialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -37,8 +39,8 @@ internal sealed class CefHtmlSurface : IDisposable
     public CefHtmlSurface()
     {
         CleanupStaleVideoPreviewHtml();
-        // CEF's windowless frame rate is a ceiling. Keep enough headroom for either recording target.
-        var settings = new BrowserSettings { WindowlessFrameRate = 60 };
+        // Keep idle rendering at the common recording rate; raise it only for 60 fps captures.
+        var settings = new BrowserSettings { WindowlessFrameRate = 30 };
         _browser = new ChromiumWebBrowser(
             "about:blank", settings, automaticallyCreateBrowser: false);
         if (!Cef.GetGlobalRequestContext().RegisterSchemeHandlerFactory("http", "absolute", _localFileHandler))
@@ -159,7 +161,9 @@ internal sealed class CefHtmlSurface : IDisposable
     {
         using var frame = GetLatestFrame();
         if (frame is null) return false;
+        if (frame.Sequence == _lastCopiedPreviewSequence) return false;
         bitmap.WritePixels(new Int32Rect(0, 0, Width, Height), frame.Buffer, Width * 4, 0);
+        _lastCopiedPreviewSequence = frame.Sequence;
         return true;
     }
 
@@ -304,7 +308,7 @@ internal sealed class CefHtmlSurface : IDisposable
 
     private void PublishFrame(byte[] buffer)
     {
-        var frame = new SharedVideoFrame(buffer, FrameByteCount);
+        var frame = new SharedVideoFrame(buffer, FrameByteCount, Interlocked.Increment(ref _frameSequence));
         SharedVideoFrame? previousFrame;
         lock (_frameLock)
         {

@@ -1529,6 +1529,7 @@ public partial class MainWindow : Window
             {
                 if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
                 var fps = FrameRateBox.SelectedIndex == 0 ? 30 : 60;
+                await _surface.SetFrameRateAsync(fps);
                 ResumePlayable();
                 SetBusy("Refreshing playable...");
                 await RefreshHtmlForRecordingAsync();
@@ -1575,6 +1576,7 @@ public partial class MainWindow : Window
                 SetBusy(null);
                 _recorder?.Dispose();
                 _recorder = null;
+                if (_surface is not null) await _surface.SetFrameRateAsync(30);
                 UpdateTaskStartAvailability();
                 _recordingChecklistItem = null;
                 _recordingGameName = null;
@@ -1671,6 +1673,7 @@ public partial class MainWindow : Window
             SetBusy(null);
             _recorder?.Dispose();
             _recorder = null;
+            if (_surface is not null) await _surface.SetFrameRateAsync(30);
             UpdateTaskStartAvailability();
             _recordingChecklistItem = null;
             _recordingGameName = null;
@@ -1718,6 +1721,7 @@ public partial class MainWindow : Window
             SetBusy(null);
             _recorder?.Dispose();
             _recorder = null;
+            if (_surface is not null) await _surface.SetFrameRateAsync(30);
             UpdateTaskStartAvailability();
             _recordingChecklistItem = null;
             _recordingGameName = null;

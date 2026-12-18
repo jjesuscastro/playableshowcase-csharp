@@ -7,13 +7,15 @@ internal sealed class SharedVideoFrame : IDisposable
     private int _referenceCount = 1;
     private byte[]? _buffer;
 
-    public SharedVideoFrame(byte[] buffer, int length)
+    public SharedVideoFrame(byte[] buffer, int length, long sequence)
     {
         _buffer = buffer;
         Length = length;
+        Sequence = sequence;
     }
 
     public int Length { get; }
+    public long Sequence { get; }
     public byte[] Buffer => _buffer ?? throw new ObjectDisposedException(nameof(SharedVideoFrame));
 
     public SharedVideoFrame AddReference()
