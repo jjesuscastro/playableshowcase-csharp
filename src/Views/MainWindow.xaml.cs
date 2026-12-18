@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using CefSharp;
 using CefSharp.OffScreen;
 using System.IO;
@@ -30,6 +30,11 @@ public partial class MainWindow : Window
     private string? _sourcePath;
     private IReadOnlyList<RedirectLink> _redirectLinks = [];
     private Mp4Recorder? _recorder;
+    private AudioOutputRouter? _audioOutputRouter;
+    private AudioOutputDevice? _selectedAudioOutput;
+    private string? _audioOutputRouterError;
+    private readonly DispatcherTimer _audioOutputRefreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool _loadingAudioOutputs;
     private bool _previewPointerCaptured;
     private MouseButtonType _previewCapturedButton;
     private CefHtmlSurface? _surface;
@@ -41,7 +46,6 @@ public partial class MainWindow : Window
     private int _previewCtaBannerGeneration;
     private int _redirectScanGeneration;
     private bool _cefStarted;
-    private bool _isMuted;
     private DateTime _recordingStartedAt;
     private string? _recordingGameName;
     private readonly ObservableCollection<HtmlChecklistItem> _checklist = [];
@@ -60,6 +64,9 @@ public partial class MainWindow : Window
     private static string RecoverySessionPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "PlayableRecorder", "session-recovery.json");
+    private static string AudioOutputPreferencePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PlayableRecorder", "audio-output-device.txt");
     private bool _hasRecoverySnapshot;
     private static string TutorialSeenPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -68,6 +75,18 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _audioOutputRefreshTimer.Tick += (_, _) =>
+        {
+            try { _audioOutputRouter?.RefreshProcessRoutes(); }
+            catch (Exception ex)
+            {
+                _audioOutputRefreshTimer.Stop();
+                _audioOutputRouterError = ex.ToString();
+                AudioOutputBox.ToolTip = $"Audio devices were scanned, but Windows could not apply app routing: {ex.Message}";
+                ShowCopyableErrorToast($"Could not update the audio output route. {ex.Message}", ex.ToString());
+            }
+        };
+        InitializeAudioOutputs();
         _useAbsoluteHtmlHandler = GetUseAbsoluteHtmlHandler();
         UpdateHtmlLoadingModeMenu();
         _recordingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
@@ -131,6 +150,8 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            _audioOutputRefreshTimer.Stop();
+            _audioOutputRouter?.Dispose();
             _recordingTimer.Stop();
             _toastTimer?.Stop();
             ShutdownBrowser();
@@ -177,8 +198,6 @@ public partial class MainWindow : Window
             _surface = new CefHtmlSurface();
             _surface.FramePainted += Surface_FramePainted;
             _surface.NavigationBlocked += ShowBlockedToast;
-            _surface.SetOutputVolume((float)(VolumeSlider.Value / 100d));
-            _surface.SetMuted(_isMuted);
             BrowserPreview.Source = _previewBitmap;
             _previewTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(1000d / 30), DispatcherPriority.Render,
                 (_, _) => _surface?.CopyLatestFrameTo(_previewBitmap), Dispatcher);
@@ -215,7 +234,7 @@ public partial class MainWindow : Window
             LogApplicationException("Chromium initialization", ex);
             SetBusy(null);
             FooterLabel.Text = ex.Message;
-            MessageBox.Show(this, ex.Message, "Unable to initialize Chromium", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowErrorDialog(ex, "Unable to initialize Chromium");
             return false;
         }
     }
@@ -343,8 +362,11 @@ public partial class MainWindow : Window
         DismissToast();
         AppToastText.Text = message;
         AppToast.BorderBrush = warning ? new SolidColorBrush(Color.FromRgb(255, 170, 90)) : new SolidColorBrush(Color.FromRgb(139, 107, 255));
-        AppToastActionButton.Visibility = Visibility.Collapsed;
-        AppToastDismissButton.Content = "×";
+        AppToastActionButton.Tag = warning ? message : null;
+        AppToastActionButton.Content = "Copy details";
+        AppToastActionButton.ToolTip = "Copy this message to the clipboard";
+        AppToastActionButton.Visibility = warning ? Visibility.Visible : Visibility.Collapsed;
+        AppToastDismissButton.Content = "X";
         AppToastDismissButton.ToolTip = "Dismiss notification";
         AppToast.Visibility = Visibility.Visible;
         _toastTimer ??= new DispatcherTimer();
@@ -353,6 +375,72 @@ public partial class MainWindow : Window
         _toastTimer.Tick -= ToastTimer_Tick;
         _toastTimer.Tick += ToastTimer_Tick;
         if (durationSeconds > 0) _toastTimer.Start();
+    }
+
+    private void ShowCopyableErrorToast(string message, string details)
+    {
+        ShowToast(message, warning: true, durationSeconds: 0);
+        AppToastActionButton.Content = "Copy error";
+        AppToastActionButton.Tag = details;
+    }
+
+    private void ShowErrorDialog(Exception error, string title)
+    {
+        var details = error.ToString();
+        var dialog = new Window
+        {
+            Owner = this,
+            Title = title,
+            Width = 700,
+            Height = 460,
+            MinWidth = 440,
+            MinHeight = 280,
+            ResizeMode = ResizeMode.CanResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+
+        var layout = new Grid { Margin = new Thickness(16) };
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var detailsBox = new TextBox
+        {
+            Text = details,
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            FontFamily = new System.Windows.Media.FontFamily("Consolas")
+        };
+        layout.Children.Add(detailsBox);
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 12, 0, 0)
+        };
+        var copyButton = new Button { Content = "Copy error", MinWidth = 92, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 8, 0) };
+        copyButton.Click += (_, _) =>
+        {
+            try
+            {
+                Clipboard.SetText(details);
+                copyButton.Content = "Copied";
+            }
+            catch (Exception copyError)
+            {
+                copyButton.Content = $"Copy failed: {copyError.Message}";
+            }
+        };
+        var closeButton = new Button { Content = "Close", MinWidth = 76, Padding = new Thickness(10, 6, 10, 6), IsDefault = true, IsCancel = true };
+        closeButton.Click += (_, _) => dialog.Close();
+        buttons.Children.Add(copyButton);
+        buttons.Children.Add(closeButton);
+        Grid.SetRow(buttons, 1);
+        layout.Children.Add(buttons);
+        dialog.Content = layout;
+        dialog.ShowDialog();
     }
 
     private Task<bool> ShowActionToastAsync(string message, string actionLabel)
@@ -373,6 +461,21 @@ public partial class MainWindow : Window
 
     private void ToastAction_Click(object sender, RoutedEventArgs e)
     {
+        if (AppToastActionButton.Tag is string copyText)
+        {
+            try
+            {
+                Clipboard.SetText(copyText);
+                AppToastActionButton.Content = "Copied";
+                return;
+            }
+            catch (Exception ex)
+            {
+                AppToastText.Text = $"Could not copy the message. {ex.Message}";
+                return;
+            }
+        }
+
         var completion = _toastActionCompletion;
         _toastActionCompletion = null;
         HideToast();
@@ -392,7 +495,8 @@ public partial class MainWindow : Window
         _toastTimer?.Stop();
         AppToast.Visibility = Visibility.Collapsed;
         AppToastActionButton.Visibility = Visibility.Collapsed;
-        AppToastDismissButton.Content = "×";
+        AppToastActionButton.Tag = null;
+        AppToastDismissButton.Content = "X";
         AppToastDismissButton.ToolTip = "Dismiss notification";
     }
 
@@ -795,7 +899,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Unable to Start Cache Cleanup", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowErrorDialog(ex, "Unable to Start Cache Cleanup");
             return;
         }
 
@@ -836,7 +940,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Unable to save session", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowErrorDialog(ex, "Unable to save session");
         }
     }
 
@@ -861,7 +965,7 @@ public partial class MainWindow : Window
         try { session = await ReadSessionAsync(dialog.FileName); }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Unable to load session", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowErrorDialog(ex, "Unable to load session");
             return;
         }
 
@@ -1156,7 +1260,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LogApplicationException($"Opening HTML: {item.Path}", ex);
-            MessageBox.Show(this, ex.Message, "Unable to open HTML", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowErrorDialog(ex, "Unable to open HTML");
         }
         finally
         {
@@ -1206,7 +1310,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Unable to refresh HTML", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowErrorDialog(ex, "Unable to refresh HTML");
         }
         finally
         {
@@ -1232,7 +1336,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Unable to open HTML in the default browser", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowErrorDialog(ex, "Unable to open HTML in the default browser");
         }
     }
 
@@ -1278,7 +1382,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Unable to open redirect in the default browser", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowErrorDialog(ex, "Unable to open redirect in the default browser");
         }
     }
 
@@ -1297,22 +1401,6 @@ public partial class MainWindow : Window
             if (current is T match) return match;
         return null;
     }
-    private void ToggleMute_Click(object sender, RoutedEventArgs e)
-    {
-        _isMuted = !_isMuted;
-        _surface?.SetMuted(_isMuted);
-        MuteButton.Content = _isMuted ? "Unmute" : "Mute";
-        MuteButton.Background = _isMuted
-            ? (System.Windows.Media.Brush)FindResource("AccentBrush")
-            : (System.Windows.Media.Brush)FindResource("PanelRaisedBrush");
-    }
-
-    private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        _surface?.SetOutputVolume((float)(e.NewValue / 100d));
-        if (VolumeLabel is not null) VolumeLabel.Text = $"{Math.Round(e.NewValue)}%";
-    }
-
     private async void RemoveHtml_Click(object sender, RoutedEventArgs e)
     {
         if (_recorder is not null || (sender as FrameworkElement)?.Tag is not HtmlChecklistItem item) return;
@@ -1396,13 +1484,13 @@ public partial class MainWindow : Window
                     UpdateTaskStartAvailability();
                     MarkSessionChanged();
                 }
-                RecordButton.Content = "■  Stop";
+                RecordButton.Content = "Stop";
                 RecordButton.Background = System.Windows.Media.Brushes.DarkRed;
                 CancelRecordingButton.Visibility = Visibility.Visible;
                 RecordingTimerLabel.Text = FormatRecordingDuration(_recorder.Elapsed);
                 RecordingTimerLabel.Visibility = Visibility.Visible;
                 _recordingTimer.Start();
-                FooterLabel.Text = $"Recording · {fps} fps · quality {_recorder.EncoderQuality} · native 1080 × 1920 · " +
+                FooterLabel.Text = $"Recording · {fps} fps · quality {_recorder.EncoderQuality} · native 1080 X 1920 · " +
                     (_recorder.UsesHardwareEncoding ? "hardware encoder" : "software encoder");
                 SetBusy(null);
             }
@@ -1418,7 +1506,7 @@ public partial class MainWindow : Window
                 RefreshHtmlButton.IsEnabled = true;
                 OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
                 OpenRedirectButton.IsEnabled = _redirectLinks.Count > 0;
-                MessageBox.Show(this, ex.Message, "Unable to start recording", MessageBoxButton.OK, MessageBoxImage.Error);
+                ShowErrorDialog(ex, "Unable to start recording");
             }
             return;
         }
@@ -1493,7 +1581,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             FooterLabel.Text = $"Recording failed · {FormatRecordingDuration(recordingDuration)}";
-            MessageBox.Show(this, ex.Message, "Unable to finish recording", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowErrorDialog(ex, "Unable to finish recording");
         }
         finally
         {
@@ -1507,7 +1595,7 @@ public partial class MainWindow : Window
             RefreshHtmlButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
             OpenRedirectButton.IsEnabled = _redirectLinks.Count > 0;
-            RecordButton.Content = "●  Record";
+            RecordButton.Content = "Record";
             RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
             RecordButton.IsEnabled = true;
             RecordingTimerLabel.Visibility = Visibility.Collapsed;
@@ -1539,7 +1627,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             FooterLabel.Text = "Could not discard recording";
-            MessageBox.Show(this, ex.Message, "Unable to cancel recording", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowErrorDialog(ex, "Unable to cancel recording");
         }
         finally
         {
@@ -1553,7 +1641,7 @@ public partial class MainWindow : Window
             RefreshHtmlButton.IsEnabled = true;
             OpenExternalButton.IsEnabled = _sourcePath is not null && File.Exists(_sourcePath);
             OpenRedirectButton.IsEnabled = _redirectLinks.Count > 0;
-            RecordButton.Content = "●  Record";
+            RecordButton.Content = "Record";
             RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
             RecordButton.IsEnabled = true;
             CancelRecordingButton.Visibility = Visibility.Collapsed;
@@ -1696,6 +1784,98 @@ public partial class MainWindow : Window
         _ => MouseButtonType.Left
     };
 
+    private void InitializeAudioOutputs()
+    {
+        IReadOnlyList<AudioOutputDevice> devices;
+        try
+        {
+            _loadingAudioOutputs = true;
+            devices = AudioOutputRouter.GetOutputDevices();
+        }
+        catch (Exception ex)
+        {
+            _audioOutputRouterError = ex.Message;
+            AudioOutputBox.IsEnabled = true;
+            AudioOutputBox.ItemsSource = new[] { new AudioOutputDevice(null, "Unable to scan audio devices") };
+            AudioOutputBox.ToolTip = $"Could not enumerate Windows audio output devices: {ex.Message}";
+            return;
+        }
+        finally { _loadingAudioOutputs = false; }
+
+        _loadingAudioOutputs = true;
+        AudioOutputBox.ItemsSource = new[] { new AudioOutputDevice(null, "System default") }.Concat(devices).ToArray();
+        var savedId = ReadAudioOutputPreference();
+        _selectedAudioOutput = devices.FirstOrDefault(device => string.Equals(device.Id, savedId, StringComparison.Ordinal))
+            ?? (AudioOutputDevice)AudioOutputBox.Items[0];
+        AudioOutputBox.SelectedItem = _selectedAudioOutput;
+        AudioOutputBox.IsEnabled = true;
+        _loadingAudioOutputs = false;
+
+        if (devices.Count == 0)
+            AudioOutputBox.ToolTip = "Windows did not report any active audio output devices.";
+
+        _audioOutputRouter = new AudioOutputRouter();
+        try
+        {
+            _audioOutputRouter.SetOutputDevice(_selectedAudioOutput.Id);
+            _audioOutputRouterError = null;
+            _audioOutputRefreshTimer.Start();
+        }
+        catch (Exception ex)
+        {
+            _audioOutputRouterError = ex.ToString();
+            AudioOutputBox.ToolTip = $"Audio devices were scanned, but Windows app routing could not be initialized: {ex.Message}";
+            ShowCopyableErrorToast($"Windows app audio routing could not be initialized. {ex.Message}", ex.ToString());
+        }
+    }
+
+    private void AudioOutputBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingAudioOutputs || AudioOutputBox.SelectedItem is not AudioOutputDevice device) return;
+        try
+        {
+            if (_audioOutputRouter is null)
+                throw new InvalidOperationException(_audioOutputRouterError ?? "The Windows app audio router could not be initialized.");
+            _audioOutputRouter.SetOutputDevice(device.Id);
+            _selectedAudioOutput = device;
+            SaveAudioOutputPreference(device.Id);
+            _audioOutputRefreshTimer.Start();
+            ShowToast($"Windows saved {device.Name} as this app's audio output. Restart currently playing audio to apply it.");
+        }
+        catch (Exception ex)
+        {
+            try { SaveAudioOutputPreference(_selectedAudioOutput?.Id); }
+            catch { }
+            RestoreAudioOutputSelection();
+            ShowCopyableErrorToast($"Could not route app audio to {device.Name}. {ex.Message}", ex.ToString());
+        }
+    }
+
+    private static string? ReadAudioOutputPreference()
+    {
+        try
+        {
+            var deviceId = File.ReadAllText(AudioOutputPreferencePath).Trim();
+            return string.IsNullOrEmpty(deviceId) ? null : deviceId;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    private static void SaveAudioOutputPreference(string? deviceId)
+    {
+        var directory = Path.GetDirectoryName(AudioOutputPreferencePath)!;
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(AudioOutputPreferencePath, deviceId ?? string.Empty);
+    }
+
+    private void RestoreAudioOutputSelection()
+    {
+        _loadingAudioOutputs = true;
+        AudioOutputBox.SelectedItem = _selectedAudioOutput ?? AudioOutputBox.Items[0];
+        _loadingAudioOutputs = false;
+    }
+
     private string BuildRecordingFileName()
     {
         var gameName = new string((_recordingGameName ?? GameNameBox.Text)
@@ -1784,9 +1964,4 @@ public partial class MainWindow : Window
         <body><div class="card"><h1>Make it move.</h1><button onclick="this.textContent='Nice!'">Try an interaction</button><button onclick="playTestTone()">Play 2.5s sound</button><small>Portrait HTML preview · 9:16</small></div></body></html>
         """;
 }
-
-
-
-
-
 

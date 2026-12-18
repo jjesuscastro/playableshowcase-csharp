@@ -159,7 +159,9 @@
               <ComboBoxItem Content="Win" Tag="01"/><ComboBoxItem Content="Lose" Tag="02"/><ComboBoxItem Content="None" Tag="00"/>
             </ComboBox>
             <Border Height="1" Background="{StaticResource StrokeBrush}" Margin="0,0,0,14" />
-            <TextBlock Text="Playback" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,10" />
+            <TextBlock Text="Audio output" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,10" />
+            <ComboBox x:Name="AudioOutputBox" Height="30" Margin="0,0,0,10" SelectionChanged="AudioOutputBox_SelectionChanged"
+                      ToolTip="Choose the Windows output device used by playable audio." />
             <DockPanel Margin="0,0,0,12">
               <TextBlock Text="Frame rate" Foreground="{StaticResource TextMutedBrush}" FontSize="11" VerticalAlignment="Center" />
               <ComboBox x:Name="FrameRateBox" SelectedIndex="1" Width="88" Height="30" HorizontalAlignment="Right"><ComboBoxItem Content="30 fps"/><ComboBoxItem Content="60 fps"/></ComboBox>
@@ -170,11 +172,6 @@
             <Button x:Name="OpenRedirectButton" Content="Open redirect" Click="OpenRedirect_Click"
                     IsEnabled="False" Padding="10,7" FontSize="11" Margin="0,0,0,12"
                     ToolTip="Opens CTA links or navigation destinations found in this HTML" />
-            <DockPanel>
-              <Button x:Name="MuteButton" Content="Mute" Click="ToggleMute_Click" Padding="9,5" FontSize="11" Margin="0,0,8,0" />
-              <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="100" Width="92" Height="24" Style="{StaticResource VolumeSliderStyle}" VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged" ToolTip="Preview and recording audio volume" />
-              <TextBlock x:Name="VolumeLabel" Text="100%" Foreground="{StaticResource TextMutedBrush}" FontSize="10" Width="34" TextAlignment="Right" VerticalAlignment="Center" Margin="5,0,0,0" />
-            </DockPanel>
           </StackPanel>
         </ScrollViewer>
       </Border>
