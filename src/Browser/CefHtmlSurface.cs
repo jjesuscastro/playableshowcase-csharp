@@ -66,6 +66,17 @@ internal sealed class CefHtmlSurface : IDisposable
         return NavigateAsync(() => _browser.LoadHtml(html, baseUrl));
     }
 
+    public Task LoadVideoPreviewAsync(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        _localFileHandler.SetRootDirectory(Path.GetDirectoryName(fullPath)!);
+        var videoUrl = ToAbsoluteHandlerUrl(fullPath);
+        const string baseUrl = "http://absolute/__saved_video_preview.html";
+        var html = $$"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08090c;color:#d3d6df;font:14px Segoe UI, sans-serif}video{display:block;width:100%;height:100%;object-fit:contain}#status{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}</style></head><body><video id="saved" controls autoplay playsinline src="{{System.Net.WebUtility.HtmlEncode(videoUrl)}}"></video><div id="status">Loading saved video...</div><script>const v=document.getElementById('saved'),s=document.getElementById('status');v.addEventListener('loadeddata',()=>s.remove());v.addEventListener('error',()=>{s.textContent='Video failed to load (media error '+(v.error?.code??'unknown')+').';console.error('Saved video preview failed',v.error);});</script></body></html>""";
+        _navigationGuard.SetDocumentUrl(baseUrl);
+        return NavigateAsync(() => _browser.LoadHtml(html, baseUrl));
+    }
+
     public Task LoadFileAsync(string path, bool useAbsoluteHandler = false)
     {
         var fullPath = Path.GetFullPath(path);

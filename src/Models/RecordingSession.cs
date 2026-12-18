@@ -8,7 +8,6 @@ public sealed class RecordingSession
     public string GameName { get; set; } = string.Empty;
     public string Iteration { get; set; } = "01";
     public DateTime RecordingDate { get; set; } = DateTime.Today;
-    public string OutcomeCode { get; set; } = "01";
     public int FrameRate { get; set; } = 60;
     public List<RecordingSessionItem> Items { get; set; } = [];
 }

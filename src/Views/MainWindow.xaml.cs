@@ -110,7 +110,6 @@ public partial class MainWindow : Window
         GameNameBox.TextChanged += GameName_Changed;
         IterationBox.TextChanged += SessionMetadata_Changed;
         RecordingDatePicker.SelectedDateChanged += SessionMetadata_Changed;
-        OutcomeBox.SelectionChanged += SessionMetadata_Changed;
         FrameRateBox.SelectionChanged += SessionMetadata_Changed;
         var checklistView = new ListCollectionView(_checklist)
         {
@@ -816,7 +815,6 @@ public partial class MainWindow : Window
         !string.IsNullOrWhiteSpace(GameNameBox.Text) ||
         !string.Equals(IterationBox.Text, "01", StringComparison.Ordinal) ||
         (RecordingDatePicker.SelectedDate?.Date is DateTime date && date != DateTime.Today) ||
-        OutcomeBox.SelectedIndex != 0 ||
         FrameRateBox.SelectedIndex != 1;
 
     private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -1045,12 +1043,7 @@ public partial class MainWindow : Window
             GameNameBox.Text = session.GameName ?? string.Empty;
             IterationBox.Text = string.IsNullOrWhiteSpace(session.Iteration) ? "01" : session.Iteration;
             RecordingDatePicker.SelectedDate = session.RecordingDate == default ? DateTime.Today : session.RecordingDate;
-            OutcomeBox.SelectedIndex = session.OutcomeCode switch
-            {
-                "02" => 1,
-                "00" => 2,
-                _ => 0
-            };
+            OutcomeBox.SelectedIndex = 2;
             FrameRateBox.SelectedIndex = session.FrameRate == 30 ? 0 : 1;
             _sessionFilePath = recoverySession ? null : path;
             UpdateChecklistProgress();
@@ -1121,7 +1114,7 @@ public partial class MainWindow : Window
             GameNameBox.Text = string.Empty;
             IterationBox.Text = "01";
             RecordingDatePicker.SelectedDate = DateTime.Today;
-            OutcomeBox.SelectedIndex = 0;
+            OutcomeBox.SelectedIndex = 2;
             FrameRateBox.SelectedIndex = 1;
         }
         finally
@@ -1173,7 +1166,6 @@ public partial class MainWindow : Window
             GameName = GameNameBox.Text,
             Iteration = IterationBox.Text,
             RecordingDate = RecordingDatePicker.SelectedDate ?? DateTime.Today,
-            OutcomeCode = (OutcomeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "01",
             FrameRate = FrameRateBox.SelectedIndex == 0 ? 30 : 60,
             Items = _checklist.Select(item => new RecordingSessionItem
             {
@@ -1302,6 +1294,7 @@ public partial class MainWindow : Window
     {
         var scanGeneration = ++_redirectScanGeneration;
         var previewLoaded = false;
+        OutcomeBox.SelectedIndex = 2;
         try
         {
             if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
@@ -1336,6 +1329,21 @@ public partial class MainWindow : Window
         }
 
         if (previewLoaded) _ = ScanRedirectLinksAsync(item, scanGeneration);
+    }
+
+    private async Task ShowSavedVideoPreviewAsync(string videoPath)
+    {
+        if (_surface is null) return;
+        try
+        {
+            PreviewCtaBanner.Visibility = Visibility.Collapsed;
+            await _surface.LoadVideoPreviewAsync(videoPath);
+        }
+        catch (Exception ex)
+        {
+            LogApplicationException("Loading saved video preview", ex);
+            ShowCopyableErrorToast("The recording was saved, but its preview could not be loaded.", ex.ToString());
+        }
     }
 
     private async Task ScanRedirectLinksAsync(HtmlChecklistItem item, int scanGeneration)
@@ -1623,8 +1631,13 @@ public partial class MainWindow : Window
                 FileName = fileName
             };
             SetBusy(null);
-            var choseSaveLocation = dialog.ShowDialog(this) == true;
-            var destination = choseSaveLocation ? dialog.FileName : GetAvailablePath(saveFolder, fileName);
+            if (dialog.ShowDialog(this) != true)
+            {
+                _recorder.CleanupTemporaryFiles();
+                FooterLabel.Text = "Recording discarded";
+                return;
+            }
+            var destination = dialog.FileName;
             SetBusy("Saving MP4...");
             await Dispatcher.Yield(DispatcherPriority.Render);
             if (string.Equals(Path.GetPathRoot(completedFile), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase))
@@ -1641,6 +1654,7 @@ public partial class MainWindow : Window
                 _recordingChecklistItem.MarkRecorded(destination);
                 UpdateChecklistProgress();
             }
+            await ShowSavedVideoPreviewAsync(destination);
             FooterLabel.Text = $"Saved · {FormatRecordingDuration(recordingDuration)} · {destination}";
         }
         catch (Exception ex)
