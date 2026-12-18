@@ -19,8 +19,13 @@ internal sealed class CefHtmlSurface : IDisposable
     // A 360x640 logical phone viewport rendered at 3x for 1080x1920 capture.
     public const float DeviceScaleFactor = 3;
     private const int FrameByteCount = Width * Height * 4;
+    private static string VideoPreviewTempDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PlayableRecorder", "temp", "video-preview");
     private readonly object _frameLock = new();
     private SharedVideoFrame? _latestFrame;
+    private string? _videoPreviewHtmlPath;
+    private readonly HashSet<string> _temporaryVideoPreviewHtmlPaths = [];
     private readonly TaskCompletionSource _browserInitialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _firstFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ChromiumWebBrowser _browser;
@@ -31,6 +36,7 @@ internal sealed class CefHtmlSurface : IDisposable
 
     public CefHtmlSurface()
     {
+        CleanupStaleVideoPreviewHtml();
         // CEF's windowless frame rate is a ceiling. Keep enough headroom for either recording target.
         var settings = new BrowserSettings { WindowlessFrameRate = 60 };
         _browser = new ChromiumWebBrowser(
@@ -69,20 +75,22 @@ internal sealed class CefHtmlSurface : IDisposable
     public async Task LoadVideoPreviewAsync(string path)
     {
         var fullPath = Path.GetFullPath(path);
-        var previewPath = Path.Combine(Path.GetDirectoryName(fullPath)!, $".playable-showcase-preview-{Guid.NewGuid():N}.html");
-        var encodedVideoFileName = System.Net.WebUtility.HtmlEncode(Uri.EscapeDataString(Path.GetFileName(fullPath)));
-        var html = $$"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08090c;color:#d3d6df;font:14px Segoe UI, sans-serif}video{display:block;width:100%;height:100%;object-fit:contain}#status{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}</style></head><body><video id="saved" controls autoplay playsinline src="{{encodedVideoFileName}}"></video><div id="status">Loading saved video...</div><script>const v=document.getElementById('saved'),s=document.getElementById('status');v.addEventListener('loadeddata',()=>s.remove());v.addEventListener('error',()=>{s.textContent='Video failed to load (media error '+(v.error?.code??'unknown')+').';console.error('Saved video preview failed',v.error);});</script></body></html>""";
+        Directory.CreateDirectory(VideoPreviewTempDirectory);
+        var previewPath = Path.Combine(VideoPreviewTempDirectory, $"preview-{Guid.NewGuid():N}.html");
+        var encodedVideoUri = System.Net.WebUtility.HtmlEncode(new Uri(fullPath, UriKind.Absolute).AbsoluteUri);
+        var html = $$"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08090c;color:#d3d6df;font:14px Segoe UI, sans-serif}video{display:block;width:100%;height:100%;object-fit:contain}#status{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}</style></head><body><video id="saved" controls autoplay playsinline src="{{encodedVideoUri}}"></video><div id="status">Loading saved video...</div><script>const v=document.getElementById('saved'),s=document.getElementById('status');v.addEventListener('loadeddata',()=>s.remove());v.addEventListener('error',()=>{s.textContent='Video failed to load (media error '+(v.error?.code??'unknown')+').';console.error('Saved video preview failed',v.error);});</script></body></html>""";
 
         try
         {
+            _temporaryVideoPreviewHtmlPaths.Add(previewPath);
             await File.WriteAllTextAsync(previewPath, html);
             await LoadFileAsync(previewPath);
+            _videoPreviewHtmlPath = previewPath;
         }
-        finally
+        catch
         {
-            try { File.Delete(previewPath); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            DeleteTemporaryVideoPreviewHtml(previewPath);
+            throw;
         }
     }
 
@@ -248,6 +256,7 @@ internal sealed class CefHtmlSurface : IDisposable
 
     private async Task NavigateAsync(Action navigate)
     {
+        var previousVideoPreviewHtmlPath = _videoPreviewHtmlPath;
         await InitializeAsync();
         SetHidden(false);
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -262,6 +271,12 @@ internal sealed class CefHtmlSurface : IDisposable
             navigate();
             await loaded.Task.WaitAsync(TimeSpan.FromSeconds(30));
             await WaitForFrameAsync();
+            if (previousVideoPreviewHtmlPath is not null)
+            {
+                if (string.Equals(_videoPreviewHtmlPath, previousVideoPreviewHtmlPath, StringComparison.OrdinalIgnoreCase))
+                    _videoPreviewHtmlPath = null;
+                DeleteTemporaryVideoPreviewHtml(previousVideoPreviewHtmlPath);
+            }
         }
         finally
         {
@@ -306,11 +321,43 @@ internal sealed class CefHtmlSurface : IDisposable
     {
         _browser.Paint -= OnPaint;
         _browser.Dispose();
+        foreach (var previewPath in _temporaryVideoPreviewHtmlPaths.ToArray())
+            DeleteTemporaryVideoPreviewHtml(previewPath);
+        _videoPreviewHtmlPath = null;
         lock (_frameLock)
         {
             _latestFrame?.Dispose();
             _latestFrame = null;
         }
+    }
+
+    private void DeleteTemporaryVideoPreviewHtml(string path)
+    {
+        try
+        {
+            File.Delete(path);
+            _temporaryVideoPreviewHtmlPaths.Remove(path);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private static void CleanupStaleVideoPreviewHtml()
+    {
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(VideoPreviewTempDirectory, "preview-*.html"))
+                TryDeleteStalePreview(path);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private static void TryDeleteStalePreview(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private sealed class ConsoleErrorLogger : DisplayHandler
