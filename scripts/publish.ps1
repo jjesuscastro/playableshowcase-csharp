@@ -6,6 +6,17 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $packageRoot = Join-Path $projectRoot 'dist\PlayableShowcase'
 $appFolder = Join-Path $packageRoot 'app'
 $archivePath = Join-Path $projectRoot 'dist\PlayableShowcase-win-x64.zip'
+$publishExecutables = @(
+    (Join-Path $appFolder 'PlayableShowcase.exe'),
+    (Join-Path $projectRoot 'dist\PlayableShowcase.exe')
+)
+$runningPublishedApps = Get-Process -Name 'PlayableShowcase' -ErrorAction SilentlyContinue | Where-Object {
+    $_.Path -and $publishExecutables -contains [System.IO.Path]::GetFullPath($_.Path)
+}
+if ($runningPublishedApps) {
+    $processDetails = ($runningPublishedApps | ForEach-Object { "PID $($_.Id): $($_.Path)" }) -join [Environment]::NewLine
+    throw "Close Playable Showcase before publishing; its executable or assemblies are in use.`n$processDetails"
+}
 
 New-Item -ItemType Directory -Path $appFolder -Force | Out-Null
 dotnet publish (Join-Path $projectRoot 'PlayableRecorder.csproj') `

@@ -10,7 +10,7 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
     private string? _videoSaveFolderPath;
     private string? _gameName;
     private int _savedVideoCount;
-    private bool _canStartAnotherTask = true;
+    private bool _taskStartAllowed = true;
     private bool _isCurrentHtml;
     public string Path { get; }
     public string DisplayName => System.IO.Path.GetFileName(Path);
@@ -30,6 +30,7 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             OnPropertyChanged(nameof(CanStartTask));
             OnPropertyChanged(nameof(CanEndTask));
             OnPropertyChanged(nameof(StatusText));
+            OnPropertyChanged(nameof(StartTaskButtonText));
         }
     }
     public DateTime? TaskEndedAt
@@ -46,18 +47,8 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             OnPropertyChanged(nameof(StartTaskButtonText));
         }
     }
-    public bool CanStartTask => (TaskStartedAt is null || TaskEndedAt.HasValue) && _canStartAnotherTask && _isCurrentHtml;
-    public string StartTaskButtonText => TaskEndedAt.HasValue ? "Restart" : "Start";
-    public bool CanStartAnotherTask
-    {
-        get => _canStartAnotherTask;
-        set
-        {
-            if (_canStartAnotherTask == value) return;
-            _canStartAnotherTask = value;
-            OnPropertyChanged(nameof(CanStartTask));
-        }
-    }
+    public bool CanStartTask => _isCurrentHtml && _taskStartAllowed;
+    public string StartTaskButtonText => TaskStartedAt.HasValue ? "Restart" : "Start";
     public bool IsCurrentHtml
     {
         get => _isCurrentHtml;
@@ -67,6 +58,16 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             _isCurrentHtml = value;
             OnPropertyChanged(nameof(CanStartTask));
             OnPropertyChanged(nameof(CanEndTask));
+        }
+    }
+    public bool TaskStartAllowed
+    {
+        get => _taskStartAllowed;
+        set
+        {
+            if (_taskStartAllowed == value) return;
+            _taskStartAllowed = value;
+            OnPropertyChanged(nameof(CanStartTask));
         }
     }
     public bool CanEndTask => TaskStartedAt is not null && TaskEndedAt is null && IsCurrentHtml;
@@ -116,7 +117,7 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
 
     public void StartTask(DateTime time)
     {
-        if (!CanStartTask) return;
+        if (!IsCurrentHtml) return;
         TaskStartedAt = time;
         TaskEndedAt = null;
     }
@@ -129,6 +130,17 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
     public void EndTaskForRecording(DateTime time)
     {
         if (TaskStartedAt.HasValue && !TaskEndedAt.HasValue) TaskEndedAt = time;
+    }
+
+    public void SetTaskTimestamps(DateTime? startedAt, DateTime? endedAt)
+    {
+        if (endedAt.HasValue && !startedAt.HasValue)
+            throw new ArgumentException("An end timestamp requires a start timestamp.", nameof(endedAt));
+        if (startedAt.HasValue && endedAt.HasValue && endedAt < startedAt)
+            throw new ArgumentException("The end timestamp must be at or after the start timestamp.", nameof(endedAt));
+
+        TaskStartedAt = startedAt;
+        TaskEndedAt = endedAt;
     }
 
     public bool IsCompleted

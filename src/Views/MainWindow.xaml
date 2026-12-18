@@ -96,7 +96,14 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <Button x:Name="CopyTimestampsButton" Grid.Row="3" Content="Copy timestamps" Click="CopyTimestamps_Click" IsEnabled="False" Margin="0,10,0,0" Padding="8,7" FontSize="11" />
+          <StackPanel Grid.Row="3" Margin="0,10,0,0">
+            <Grid Margin="0,0,0,6">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Button x:Name="CopyTimestampsButton" Content="Copy selected" Click="CopyTimestamps_Click" IsEnabled="False" Margin="0,0,3,0" Padding="8,7" FontSize="11" Height="34" HorizontalAlignment="Stretch" />
+              <Button x:Name="EditTimestampsButton" Grid.Column="1" Content="Edit selected" Click="EditTimestamps_Click" IsEnabled="False" Margin="3,0,0,0" Padding="8,7" FontSize="11" Height="34" HorizontalAlignment="Stretch" />
+            </Grid>
+            <Button x:Name="CopyAllTimestampsButton" Content="Copy timestamps" Click="CopyAllTimestamps_Click" IsEnabled="False" Padding="8,7" FontSize="11" Height="34" HorizontalAlignment="Stretch" />
+          </StackPanel>
         </Grid>
       </Border>
 

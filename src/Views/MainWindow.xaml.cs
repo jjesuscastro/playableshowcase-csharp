@@ -34,6 +34,9 @@ public partial class MainWindow : Window
     private AudioOutputDevice? _selectedAudioOutput;
     private string? _audioOutputRouterError;
     private readonly DispatcherTimer _audioOutputRefreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _timestampCopyFeedbackTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private Button? _timestampCopyFeedbackButton;
+    private object? _timestampCopyFeedbackOriginalContent;
     private bool _loadingAudioOutputs;
     private bool _previewPointerCaptured;
     private MouseButtonType _previewCapturedButton;
@@ -75,6 +78,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _timestampCopyFeedbackTimer.Tick += (_, _) => RestoreTimestampCopyFeedback();
         _audioOutputRefreshTimer.Tick += (_, _) =>
         {
             try { _audioOutputRouter?.RefreshProcessRoutes(); }
@@ -624,8 +628,12 @@ public partial class MainWindow : Window
 
     private void StartTask_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is HtmlChecklistItem item)
-            item.StartTask(DateTime.Now);
+        if (_recorder is not null || (sender as FrameworkElement)?.Tag is not HtmlChecklistItem item) return;
+        var now = DateTime.Now;
+        foreach (var activeTask in _checklist.Where(candidate =>
+                     candidate.TaskStartedAt.HasValue && !candidate.TaskEndedAt.HasValue))
+            activeTask.EndTaskForRecording(now);
+        item.StartTask(now);
         UpdateTaskStartAvailability();
         MarkSessionChanged();
     }
@@ -640,13 +648,21 @@ public partial class MainWindow : Window
 
     private void UpdateTaskStartAvailability()
     {
-        var activeTask = _checklist.FirstOrDefault(item => item.TaskStartedAt.HasValue && !item.TaskEndedAt.HasValue);
         var currentItem = ChecklistList.SelectedItem as HtmlChecklistItem;
         foreach (var item in _checklist)
         {
-            item.CanStartAnotherTask = activeTask is null || ReferenceEquals(item, activeTask);
             item.IsCurrentHtml = ReferenceEquals(item, currentItem);
+            item.TaskStartAllowed = _recorder is null;
         }
+        UpdateTimestampActionAvailability();
+    }
+
+    private void UpdateTimestampActionAvailability()
+    {
+        var enabled = _recorder is null && ChecklistList.SelectedItem is HtmlChecklistItem;
+        CopyAllTimestampsButton.IsEnabled = _checklist.Count > 0;
+        CopyTimestampsButton.IsEnabled = enabled;
+        EditTimestampsButton.IsEnabled = enabled;
     }
 
     private void SessionMetadata_Changed(object? sender, RoutedEventArgs e) => MarkSessionChanged();
@@ -1224,12 +1240,59 @@ public partial class MainWindow : Window
 
     private void CopyTimestamps_Click(object sender, RoutedEventArgs e)
     {
+        if (ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
+        Clipboard.SetText($"{FormatTaskTimestamp(item.TaskStartedAt)}\t{FormatTaskTimestamp(item.TaskEndedAt)}");
+        ShowTimestampCopied(CopyTimestampsButton);
+        FooterLabel.Text = $"Copied timestamps · {item.DisplayName}";
+    }
+
+    private void CopyAllTimestamps_Click(object sender, RoutedEventArgs e)
+    {
         var rows = ChecklistList.Items.Cast<HtmlChecklistItem>()
             .Select(item => $"{FormatTaskTimestamp(item.TaskStartedAt)}\t{FormatTaskTimestamp(item.TaskEndedAt)}")
             .ToArray();
         if (rows.Length == 0) return;
         Clipboard.SetText(string.Join(Environment.NewLine, rows));
-        FooterLabel.Text = "Timestamps copied";
+        ShowTimestampCopied(CopyAllTimestampsButton);
+        FooterLabel.Text = "All timestamps copied";
+    }
+
+    private void ShowTimestampCopied(Button button)
+    {
+        RestoreTimestampCopyFeedback();
+        _timestampCopyFeedbackButton = button;
+        _timestampCopyFeedbackOriginalContent = button.Content;
+        button.Content = "Copied!";
+        button.Foreground = new SolidColorBrush(Color.FromRgb(97, 208, 149));
+        _timestampCopyFeedbackTimer.Start();
+    }
+
+    private void RestoreTimestampCopyFeedback()
+    {
+        _timestampCopyFeedbackTimer.Stop();
+        if (_timestampCopyFeedbackButton is not { } button) return;
+        button.Content = _timestampCopyFeedbackOriginalContent;
+        button.ClearValue(Control.ForegroundProperty);
+        _timestampCopyFeedbackButton = null;
+        _timestampCopyFeedbackOriginalContent = null;
+    }
+
+    private void EditTimestamps_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChecklistList.SelectedItem is not HtmlChecklistItem item || _recorder is not null) return;
+        try
+        {
+            var dialog = new TimestampEditorWindow(item.TaskStartedAt, item.TaskEndedAt) { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+            item.SetTaskTimestamps(dialog.StartedAt, dialog.EndedAt);
+            UpdateTaskStartAvailability();
+            MarkSessionChanged();
+            FooterLabel.Text = $"Updated timestamps · {item.DisplayName}";
+        }
+        catch (Exception ex)
+        {
+            ShowErrorDialog(ex, "Unable to edit timestamps");
+        }
     }
 
     private static string FormatTaskTimestamp(DateTime? timestamp) =>
@@ -1434,7 +1497,7 @@ public partial class MainWindow : Window
         ChecklistProgressLabel.Text = _checklist.Count == 0
             ? "No HTMLs added"
             : $"{_checklist.Count(item => item.IsCompleted)} / {_checklist.Count} recorded";
-        CopyTimestampsButton.IsEnabled = _checklist.Count > 0;
+        UpdateTimestampActionAvailability();
         MarkSessionChanged();
     }
     private async void Record_Click(object sender, RoutedEventArgs e)
@@ -1469,6 +1532,7 @@ public partial class MainWindow : Window
                     ?? throw new InvalidOperationException("The HTML surface has not rendered its first frame yet.");
                 SetBusy("Starting recording...");
                 _recorder = await Mp4Recorder.CreateAsync((uint)Environment.ProcessId, fps, firstFrame);
+                UpdateTaskStartAvailability();
                 if (_recordingChecklistItem is { } item)
                 {
                     foreach (var activeTask in _checklist.Where(candidate =>
@@ -1499,6 +1563,7 @@ public partial class MainWindow : Window
                 SetBusy(null);
                 _recorder?.Dispose();
                 _recorder = null;
+                UpdateTaskStartAvailability();
                 _recordingChecklistItem = null;
                 _recordingGameName = null;
                 GameNameBox.IsEnabled = true;
@@ -1588,6 +1653,7 @@ public partial class MainWindow : Window
             SetBusy(null);
             _recorder?.Dispose();
             _recorder = null;
+            UpdateTaskStartAvailability();
             _recordingChecklistItem = null;
             _recordingGameName = null;
             GameNameBox.IsEnabled = true;
@@ -1634,6 +1700,7 @@ public partial class MainWindow : Window
             SetBusy(null);
             _recorder?.Dispose();
             _recorder = null;
+            UpdateTaskStartAvailability();
             _recordingChecklistItem = null;
             _recordingGameName = null;
             GameNameBox.IsEnabled = true;
