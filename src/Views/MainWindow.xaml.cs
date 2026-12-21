@@ -42,7 +42,7 @@ public partial class MainWindow : Window
     private bool _previewPointerCaptured;
     private MouseButtonType _previewCapturedButton;
     private CefHtmlSurface? _surface;
-    private readonly WriteableBitmap _previewBitmap = new(CefHtmlSurface.Width, CefHtmlSurface.Height, 96, 96, PixelFormats.Bgra32, null);
+    private readonly WriteableBitmap _previewBitmap = new(CefHtmlSurface.PreviewWidth, CefHtmlSurface.PreviewHeight, 96, 96, PixelFormats.Bgra32, null);
     private DispatcherTimer? _previewTimer;
     private DispatcherTimer? _toastTimer;
     private DispatcherTimer? _previewCtaBannerTimer;
@@ -51,6 +51,7 @@ public partial class MainWindow : Window
     private int _redirectScanGeneration;
     private bool _cefStarted;
     private DateTime _recordingStartedAt;
+    private int _recordingFps;
     private string? _recordingGameName;
     private readonly ObservableCollection<HtmlChecklistItem> _checklist = [];
     private HtmlChecklistItem? _recordingChecklistItem;
@@ -1529,6 +1530,8 @@ public partial class MainWindow : Window
             {
                 if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
                 var fps = FrameRateBox.SelectedIndex == 0 ? 30 : 60;
+                _recordingFps = fps;
+                _surface.ResetPerformanceMetrics();
                 await _surface.SetFrameRateAsync(fps);
                 ResumePlayable();
                 SetBusy("Refreshing playable...");
@@ -1594,6 +1597,7 @@ public partial class MainWindow : Window
         CancelRecordingButton.Visibility = Visibility.Collapsed;
         _recordingTimer.Stop();
         var recordingDuration = _recorder.Elapsed;
+        var performanceReported = false;
         RecordingTimerLabel.Text = FormatRecordingDuration(recordingDuration);
         try
         {
@@ -1601,6 +1605,8 @@ public partial class MainWindow : Window
             if (_surface is not null) await _surface.PausePageAsync();
             FooterLabel.Text = $"Recording finished · {FormatRecordingDuration(recordingDuration)} · preparing MP4";
             var completedFile = await _recorder.StopAsync();
+            WriteRecordingPerformanceReport(recordingDuration);
+            performanceReported = true;
             var videosFolder = GetDefaultVideoSaveFolder();
             Directory.CreateDirectory(videosFolder);
             var lastSaveFolder = GetLastVideoSaveFolder();
@@ -1671,6 +1677,7 @@ public partial class MainWindow : Window
         finally
         {
             SetBusy(null);
+            if (!performanceReported) WriteRecordingPerformanceReport(recordingDuration);
             _recorder?.Dispose();
             _recorder = null;
             if (_surface is not null) await _surface.SetFrameRateAsync(30);
@@ -1695,6 +1702,26 @@ public partial class MainWindow : Window
             RecordingTimerLabel.Text = FormatRecordingDuration(_recorder.Elapsed);
     }
 
+    private void WriteRecordingPerformanceReport(TimeSpan recordingDuration)
+    {
+        try
+        {
+            var reportPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PlayableRecorder", "recording-performance.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
+            var html = _recordingChecklistItem?.Path ?? _sourcePath ?? "(demo or unknown HTML)";
+            var report = $"{DateTimeOffset.Now:O} | fps={_recordingFps} | duration={recordingDuration.TotalSeconds:F1}s | html={html}{Environment.NewLine}" +
+                         $"  {_surface?.GetPerformanceSummary() ?? "CEF metrics unavailable"}{Environment.NewLine}" +
+                         $"  {_recorder?.PerformanceSummary ?? "Recorder metrics unavailable"}{Environment.NewLine}";
+            File.AppendAllText(reportPath, report);
+        }
+        catch (Exception ex)
+        {
+            LogApplicationException("Recording performance report", ex);
+        }
+    }
+
     private static string FormatRecordingDuration(TimeSpan duration) =>
         $"{(int)duration.TotalHours:00}:{duration.Minutes:00}:{duration.Seconds:00}";
 
@@ -1702,6 +1729,7 @@ public partial class MainWindow : Window
     {
         if (_recorder is null) return;
         _recordingTimer.Stop();
+        var recordingDuration = _recorder.Elapsed;
         RecordButton.IsEnabled = false;
         CancelRecordingButton.IsEnabled = false;
         SetBusy("Discarding recording...");
@@ -1719,6 +1747,7 @@ public partial class MainWindow : Window
         finally
         {
             SetBusy(null);
+            WriteRecordingPerformanceReport(recordingDuration);
             _recorder?.Dispose();
             _recorder = null;
             if (_surface is not null) await _surface.SetFrameRateAsync(30);

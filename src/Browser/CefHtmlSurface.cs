@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Buffers;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media.Imaging;
 
@@ -14,6 +15,8 @@ internal sealed class CefHtmlSurface : IDisposable
 {
     public const int Width = 1080;
     public const int Height = 1920;
+    public const int PreviewWidth = Width / 2;
+    public const int PreviewHeight = Height / 2;
     public const int ViewportWidth = 360;
     public const int ViewportHeight = 640;
     // A 360x640 logical phone viewport rendered at 3x for 1080x1920 capture.
@@ -26,6 +29,11 @@ internal sealed class CefHtmlSurface : IDisposable
     private SharedVideoFrame? _latestFrame;
     private long _frameSequence;
     private long _lastCopiedPreviewSequence = -1;
+    private long _paintCount;
+    private long _paintCopyTicks;
+    private long _previewCopyCount;
+    private long _previewCopyTicks;
+    private readonly byte[] _previewBuffer = new byte[PreviewWidth * PreviewHeight * 4];
     private string? _videoPreviewHtmlPath;
     private readonly HashSet<string> _temporaryVideoPreviewHtmlPaths = [];
     private readonly TaskCompletionSource _browserInitialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -162,9 +170,45 @@ internal sealed class CefHtmlSurface : IDisposable
         using var frame = GetLatestFrame();
         if (frame is null) return false;
         if (frame.Sequence == _lastCopiedPreviewSequence) return false;
-        bitmap.WritePixels(new Int32Rect(0, 0, Width, Height), frame.Buffer, Width * 4, 0);
+        var started = Stopwatch.GetTimestamp();
+        var source = frame.Buffer;
+        for (var y = 0; y < PreviewHeight; y++)
+        {
+            var sourceOffset = y * 2 * Width * 4;
+            var destinationOffset = y * PreviewWidth * 4;
+            for (var x = 0; x < PreviewWidth; x++)
+            {
+                var sourcePixel = sourceOffset + x * 8;
+                var destinationPixel = destinationOffset + x * 4;
+                _previewBuffer[destinationPixel] = source[sourcePixel];
+                _previewBuffer[destinationPixel + 1] = source[sourcePixel + 1];
+                _previewBuffer[destinationPixel + 2] = source[sourcePixel + 2];
+                _previewBuffer[destinationPixel + 3] = source[sourcePixel + 3];
+            }
+        }
+        bitmap.WritePixels(new Int32Rect(0, 0, PreviewWidth, PreviewHeight), _previewBuffer, PreviewWidth * 4, 0);
+        Interlocked.Increment(ref _previewCopyCount);
+        Interlocked.Add(ref _previewCopyTicks, Stopwatch.GetTimestamp() - started);
         _lastCopiedPreviewSequence = frame.Sequence;
         return true;
+    }
+
+    public void ResetPerformanceMetrics()
+    {
+        Interlocked.Exchange(ref _paintCount, 0);
+        Interlocked.Exchange(ref _paintCopyTicks, 0);
+        Interlocked.Exchange(ref _previewCopyCount, 0);
+        Interlocked.Exchange(ref _previewCopyTicks, 0);
+    }
+
+    public string GetPerformanceSummary()
+    {
+        var frequency = (double)Stopwatch.Frequency;
+        var paintCount = Interlocked.Read(ref _paintCount);
+        var previewCount = Interlocked.Read(ref _previewCopyCount);
+        var paintMs = Interlocked.Read(ref _paintCopyTicks) * 1000d / frequency;
+        var previewMs = Interlocked.Read(ref _previewCopyTicks) * 1000d / frequency;
+        return $"CEF mode=standard paint, paints={paintCount}, paint-copy total={paintMs:F1} ms, preview copies={previewCount}, preview-copy total={previewMs:F1} ms";
     }
 
     public SharedVideoFrame? GetLatestFrame()
@@ -294,9 +338,12 @@ internal sealed class CefHtmlSurface : IDisposable
             return;
 
         var buffer = ArrayPool<byte>.Shared.Rent(FrameByteCount);
+        var started = Stopwatch.GetTimestamp();
         try
         {
             Marshal.Copy(args.BufferHandle, buffer, 0, FrameByteCount);
+            Interlocked.Increment(ref _paintCount);
+            Interlocked.Add(ref _paintCopyTicks, Stopwatch.GetTimestamp() - started);
             PublishFrame(buffer);
             buffer = null!;
         }

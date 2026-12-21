@@ -11,6 +11,7 @@ internal sealed class Mp4Recorder : IDisposable
     private const int DefaultEncoderQuality = 85;
     private static readonly SemaphoreSlim HardwareEncoderProbeLock = new(1, 1);
     private static bool? _hardwareEncodingAvailable;
+    private static string _hardwareEncodingDiagnostic = "Hardware encoder has not been probed.";
     private readonly object _frameLock = new();
     private readonly object _audioLock = new();
     private readonly Queue<SharedVideoFrame> _pendingVideoFrames = new();
@@ -41,9 +42,22 @@ internal sealed class Mp4Recorder : IDisposable
     private long _audioFramesWritten;
     private int _targetVideoFrames = -1;
     private bool _stopped;
+    private long _submittedFrames;
+    private long _replacedFrames;
+    private long _encodedFrames;
+    private long _encoderWriteTicks;
 
     public TimeSpan Elapsed => TimeSpan.FromSeconds(
         (Stopwatch.GetTimestamp() - _recordingStartTimestamp) / (double)Stopwatch.Frequency);
+
+    public string PerformanceSummary
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _encoderWriteTicks);
+            return $"Recorder submitted={Interlocked.Read(ref _submittedFrames)}, queue-replaced={Interlocked.Read(ref _replacedFrames)}, frames-fed={Interlocked.Read(ref _encodedFrames)}, encoder-pipe-write wait={ticks * 1000d / Stopwatch.Frequency:F1} ms";
+        }
+    }
 
     private Mp4Recorder(
         string outputPath, string workingDirectory, int fps, int width, int height,
@@ -140,6 +154,7 @@ internal sealed class Mp4Recorder : IDisposable
 
     public void SubmitFrame(SharedVideoFrame frame)
     {
+        Interlocked.Increment(ref _submittedFrames);
         lock (_frameLock)
         {
             if (_stopped)
@@ -148,7 +163,10 @@ internal sealed class Mp4Recorder : IDisposable
                 return;
             }
             if (_pendingVideoFrames.Count == 2)
+            {
                 _pendingVideoFrames.Dequeue().Dispose();
+                Interlocked.Increment(ref _replacedFrames);
+            }
             _pendingVideoFrames.Enqueue(frame);
         }
     }
@@ -261,7 +279,12 @@ internal sealed class Mp4Recorder : IDisposable
                     lastFrame = newestFrame;
                 }
                 if (lastFrame is not null)
+                {
+                    var writeStarted = Stopwatch.GetTimestamp();
                     await _videoEncoder.StandardInput.BaseStream.WriteAsync(lastFrame.Buffer.AsMemory(0, _frameByteCount));
+                    Interlocked.Add(ref _encoderWriteTicks, Stopwatch.GetTimestamp() - writeStarted);
+                    Interlocked.Increment(ref _encodedFrames);
+                }
                 frameIndex++;
             }
         }
@@ -388,17 +411,22 @@ internal sealed class Mp4Recorder : IDisposable
 
             probe = StartVideoEncoder("NUL", fps, width, height, quality, hardwareEncoding: true, probeOnly: true);
             probeErrors = probe.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await probe.StandardInput.BaseStream.WriteAsync(
                 sampleFrame.Buffer.AsMemory(0, checked(width * height * 4)), timeout.Token);
             probe.StandardInput.Close();
             await probe.WaitForExitAsync(timeout.Token);
             _hardwareEncodingAvailable = probe.ExitCode == 0;
-            await probeErrors;
+            var errors = await probeErrors;
+            _hardwareEncodingDiagnostic = _hardwareEncodingAvailable.Value
+                ? "h264_mf hardware probe succeeded (NV12 output)."
+                : $"h264_mf hardware probe exited {probe.ExitCode}: {errors}";
+            LogHardwareEncodingDiagnostic(_hardwareEncodingDiagnostic);
         }
-        catch
+        catch (Exception ex)
         {
             _hardwareEncodingAvailable = false;
+            _hardwareEncodingDiagnostic = $"h264_mf hardware probe failed: {ex.Message}";
             try
             {
                 if (probe is { HasExited: false }) probe.Kill(entireProcessTree: true);
@@ -407,8 +435,14 @@ internal sealed class Mp4Recorder : IDisposable
             catch { }
             if (probeErrors is not null)
             {
-                try { await probeErrors; } catch { }
+                try
+                {
+                    var errors = await probeErrors;
+                    if (!string.IsNullOrWhiteSpace(errors)) _hardwareEncodingDiagnostic += Environment.NewLine + errors;
+                }
+                catch { }
             }
+            LogHardwareEncodingDiagnostic(_hardwareEncodingDiagnostic);
         }
         finally
         {
@@ -442,10 +476,21 @@ internal sealed class Mp4Recorder : IDisposable
             "-an", "-c:v", "h264_mf", "-hw_encoding", hardwareEncoding ? "1" : "0",
             "-rate_control", "quality", "-scenario", "archive", "-quality",
             quality.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "-pix_fmt", "yuv420p", "-f", "h264", encodedPath
+            "-pix_fmt", "nv12", "-f", "h264", encodedPath
         ]);
         foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
         return Process.Start(startInfo) ?? throw new InvalidOperationException("FFmpeg video encoder could not be started.");
+    }
+
+    private static void LogHardwareEncodingDiagnostic(string message)
+    {
+        try
+        {
+            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlayableRecorder");
+            Directory.CreateDirectory(directory);
+            File.AppendAllText(Path.Combine(directory, "encoder.log"), $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
+        }
+        catch { }
     }
 
     public void Dispose()
