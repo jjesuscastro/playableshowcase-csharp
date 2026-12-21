@@ -9,6 +9,8 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
     private string? _recordedFilePath;
     private string? _videoSaveFolderPath;
     private string? _gameName;
+    private string _comment = string.Empty;
+    private readonly HashSet<string> _savedVideoPaths = new(StringComparer.OrdinalIgnoreCase);
     private int _savedVideoCount;
     private bool _taskStartAllowed = true;
     private bool _isCurrentHtml;
@@ -18,6 +20,17 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
     {
         get => _gameName;
         set => _gameName = value;
+    }
+    public string Comment
+    {
+        get => _comment;
+        set
+        {
+            value ??= string.Empty;
+            if (string.Equals(_comment, value, StringComparison.Ordinal)) return;
+            _comment = value;
+            OnPropertyChanged();
+        }
     }
     public DateTime? TaskStartedAt
     {
@@ -90,9 +103,11 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             OnPropertyChanged(nameof(StatusText));
         }
     }
+    public IReadOnlyCollection<string> SavedVideoPaths => _savedVideoPaths;
 
     public void RestoreState(DateTime? taskStartedAt, DateTime? taskEndedAt, bool isCompleted, string? recordedFilePath,
-        int savedVideoCount = 0, string? videoSaveFolderPath = null, string? gameName = null)
+        int savedVideoCount = 0, string? videoSaveFolderPath = null, string? gameName = null, string? comment = null,
+        IEnumerable<string>? savedVideoPaths = null)
     {
         TaskStartedAt = taskStartedAt;
         TaskEndedAt = taskEndedAt;
@@ -103,14 +118,31 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             ? recordedFilePath is null ? null : System.IO.Path.GetDirectoryName(recordedFilePath)
             : videoSaveFolderPath;
         GameName = gameName;
+        Comment = comment ?? string.Empty;
+        _savedVideoPaths.Clear();
+        if (savedVideoPaths is not null)
+        {
+            foreach (var savedPath in savedVideoPaths.Where(path => !string.IsNullOrWhiteSpace(path)))
+                _savedVideoPaths.Add(NormalizeSavedVideoPath(savedPath));
+        }
+        if (_savedVideoPaths.Count == 0 && SavedVideoCount > 0 && !string.IsNullOrWhiteSpace(recordedFilePath))
+            _savedVideoPaths.Add(NormalizeSavedVideoPath(recordedFilePath));
     }
 
     public void MarkRecorded(string path)
     {
         RecordedFilePath = path;
         _videoSaveFolderPath = System.IO.Path.GetDirectoryName(path);
-        SavedVideoCount++;
+        if (_savedVideoPaths.Add(NormalizeSavedVideoPath(path))) SavedVideoCount++;
         IsCompleted = true;
+    }
+
+    private static string NormalizeSavedVideoPath(string path)
+    {
+        try { return System.IO.Path.GetFullPath(path); }
+        catch (ArgumentException) { return path; }
+        catch (NotSupportedException) { return path; }
+        catch (System.IO.IOException) { return path; }
     }
 
     public void SetVideoSaveFolder(string path) => _videoSaveFolderPath = path;
@@ -165,7 +197,7 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
     }
 
     private static string FormatTaskTimestamp(DateTime timestamp) =>
-        timestamp.ToString("h:mm:ss tt", System.Globalization.CultureInfo.CurrentCulture);
+        timestamp.ToString("h:mm tt", System.Globalization.CultureInfo.CurrentCulture);
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     private void OnPropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
 }

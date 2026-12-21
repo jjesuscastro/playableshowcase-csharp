@@ -776,7 +776,7 @@ public partial class MainWindow : Window
     private void UpdateTimestampActionAvailability()
     {
         var enabled = _recorder is null && ChecklistList.SelectedItem is HtmlChecklistItem;
-        CopyAllTimestampsButton.IsEnabled = _checklist.Count > 0;
+        CopySheetsInformationButton.IsEnabled = _checklist.Count > 0;
         CopyTimestampsButton.IsEnabled = enabled;
         EditTimestampsButton.IsEnabled = enabled;
     }
@@ -1153,7 +1153,7 @@ public partial class MainWindow : Window
                 item.RestoreState(savedItem.TaskStartedAt, savedItem.TaskEndedAt, savedItem.IsCompleted,
                     savedItem.RecordedFilePath, savedItem.SavedVideoCount, savedItem.VideoSaveFolderPath,
                     savedItem.GameName ?? (string.Equals(savedItem.Path, session.SelectedHtmlPath, StringComparison.OrdinalIgnoreCase)
-                        ? session.GameName : null));
+                        ? session.GameName : null), savedItem.Comment, savedItem.SavedVideoPaths);
                 _checklist.Add(item);
             }
 
@@ -1293,7 +1293,9 @@ public partial class MainWindow : Window
                 RecordedFilePath = item.RecordedFilePath,
                 SavedVideoCount = item.SavedVideoCount,
                 VideoSaveFolderPath = item.VideoSaveFolderPath,
-                GameName = item.GameName
+                GameName = item.GameName,
+                Comment = item.Comment,
+                SavedVideoPaths = item.SavedVideoPaths.ToList()
             }).ToList()
         };
 
@@ -1355,6 +1357,33 @@ public partial class MainWindow : Window
         FooterLabel.Text = $"Copied timestamps · {item.DisplayName}";
     }
 
+    private void HtmlComment_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_isApplyingSession || _loadingChecklistItem || sender is not TextBox textBox ||
+            ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
+        item.Comment = textBox.Text;
+        MarkSessionChanged();
+    }
+
+    private void CopySheetsInformation_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("DarkRedirectContextMenuStyle"),
+            PlacementTarget = CopySheetsInformationButton
+        };
+        var copyTimestamps = new MenuItem { Header = "Copy timestamps" };
+        copyTimestamps.Click += CopyAllTimestamps_Click;
+        var copyComments = new MenuItem { Header = "Copy comments" };
+        copyComments.Click += CopyComments_Click;
+        var copyVideoCount = new MenuItem { Header = "Copy video count" };
+        copyVideoCount.Click += CopyVideoCount_Click;
+        menu.Items.Add(copyTimestamps);
+        menu.Items.Add(copyComments);
+        menu.Items.Add(copyVideoCount);
+        menu.IsOpen = true;
+    }
+
     private void CopyAllTimestamps_Click(object sender, RoutedEventArgs e)
     {
         var rows = ChecklistList.Items.Cast<HtmlChecklistItem>()
@@ -1362,8 +1391,30 @@ public partial class MainWindow : Window
             .ToArray();
         if (rows.Length == 0) return;
         Clipboard.SetText(string.Join(Environment.NewLine, rows));
-        ShowTimestampCopied(CopyAllTimestampsButton);
+        ShowTimestampCopied(CopySheetsInformationButton);
         FooterLabel.Text = "All timestamps copied";
+    }
+
+    private void CopyComments_Click(object sender, RoutedEventArgs e)
+    {
+        var rows = ChecklistList.Items.Cast<HtmlChecklistItem>()
+            .Select(item => (item.Comment ?? string.Empty).Replace("\r", " ").Replace("\n", " "))
+            .ToArray();
+        if (rows.Length == 0) return;
+        Clipboard.SetText(string.Join(Environment.NewLine, rows));
+        ShowTimestampCopied(CopySheetsInformationButton);
+        FooterLabel.Text = "Comments copied";
+    }
+
+    private void CopyVideoCount_Click(object sender, RoutedEventArgs e)
+    {
+        var rows = ChecklistList.Items.Cast<HtmlChecklistItem>()
+            .Select(item => item.SavedVideoCount.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .ToArray();
+        if (rows.Length == 0) return;
+        Clipboard.SetText(string.Join(Environment.NewLine, rows));
+        ShowTimestampCopied(CopySheetsInformationButton);
+        FooterLabel.Text = "Video counts copied";
     }
 
     private void ShowTimestampCopied(Button button)

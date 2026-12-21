@@ -22,4 +22,6 @@ public sealed class RecordingSessionItem
     public int SavedVideoCount { get; set; }
     public string? VideoSaveFolderPath { get; set; }
     public string? GameName { get; set; }
+    public string? Comment { get; set; }
+    public List<string> SavedVideoPaths { get; set; } = [];
 }
