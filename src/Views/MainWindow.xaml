@@ -141,6 +141,9 @@
               </Grid>
             </Border>
           </Viewbox>
+          <Button x:Name="AutoScrollButton" Grid.Row="1" Content="Auto scroll" Click="AutoScroll_Click"
+                  Padding="8,3" FontSize="9" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,2,0"
+                  ToolTip="Scroll down inside the playable at 70 px/s" />
         </Grid>
       </Border>
 

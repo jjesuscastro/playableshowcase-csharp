@@ -233,6 +233,17 @@ internal sealed class CefHtmlSurface : IDisposable
             browser.GetHost().WindowlessFrameRate = Math.Clamp(fps, 1, 60));
     }
 
+    public void SetAutoScroll(bool enabled, double pixelsPerSecond)
+    {
+        if (!_browser.IsBrowserInitialized) return;
+
+        var speed = Math.Clamp(pixelsPerSecond, 20, 600).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var script = enabled
+            ? $$"""(() => { window.__playableRecorderAutoScrollSpeed = {{speed}}; if (window.__playableRecorderAutoScrollRunning) return; window.__playableRecorderAutoScrollRunning = true; let previous = performance.now(); const step = now => { if (!window.__playableRecorderAutoScrollRunning) return; const dt = Math.min((now - previous) / 1000, 0.1); previous = now; const x = Math.floor(innerWidth / 2), y = Math.floor(innerHeight / 2); let target = document.elementFromPoint(x, y); while (target && target !== document.body && target !== document.documentElement && target.scrollHeight <= target.clientHeight + 1) target = target.parentElement; if (!target || target === document.body || target === document.documentElement) target = document.scrollingElement || document.documentElement; const max = target.scrollHeight - target.clientHeight; if (max <= 0 || target.scrollTop >= max - 1) { window.__playableRecorderAutoScrollRunning = false; return; } target.scrollTop = Math.min(max, target.scrollTop + window.__playableRecorderAutoScrollSpeed * dt); requestAnimationFrame(step); }; requestAnimationFrame(step); })();"""
+            : "window.__playableRecorderAutoScrollRunning = false;";
+        _browser.ExecuteScriptAsync(script);
+    }
+
     public async Task PausePageAsync()
     {
         if (!_browser.IsBrowserInitialized) return;

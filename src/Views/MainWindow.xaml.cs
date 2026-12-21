@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 using CefSharp;
 using CefSharp.OffScreen;
 using System.IO;
@@ -40,6 +40,7 @@ public partial class MainWindow : Window
     private object? _timestampCopyFeedbackOriginalContent;
     private bool _loadingAudioOutputs;
     private bool _previewPointerCaptured;
+    private bool _autoScrollEnabled;
     private MouseButtonType _previewCapturedButton;
     private CefHtmlSurface? _surface;
     private readonly WriteableBitmap _previewBitmap = new(CefHtmlSurface.PreviewWidth, CefHtmlSurface.PreviewHeight, 96, 96, PixelFormats.Bgra32, null);
@@ -250,6 +251,24 @@ public partial class MainWindow : Window
     private void Surface_FramePainted(SharedVideoFrame frame)
     {
         _recorder?.SubmitFrame(frame.AddReference());
+    }
+
+    private void AutoScroll_Click(object sender, RoutedEventArgs e)
+    {
+        _autoScrollEnabled = !_autoScrollEnabled;
+        AutoScrollButton.Content = _autoScrollEnabled ? "Stop scrolling" : "Auto scroll";
+        AutoScrollButton.Foreground = _autoScrollEnabled
+            ? (Brush)FindResource("AccentBrush")
+            : new SolidColorBrush(Color.FromRgb(242, 243, 247));
+        _surface?.SetAutoScroll(_autoScrollEnabled, 70);
+    }
+
+    private void ResetAutoScroll()
+    {
+        _autoScrollEnabled = false;
+        AutoScrollButton.Content = "Auto scroll";
+        AutoScrollButton.Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247));
+        _surface?.SetAutoScroll(false, 70);
     }
 
     private void SetBusy(string? message)
@@ -1529,6 +1548,7 @@ public partial class MainWindow : Window
             try
             {
                 if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
+                ResetAutoScroll();
                 var fps = FrameRateBox.SelectedIndex == 0 ? 30 : 60;
                 _recordingFps = fps;
                 _surface.ResetPerformanceMetrics();
@@ -1728,6 +1748,7 @@ public partial class MainWindow : Window
     private async void CancelRecording_Click(object sender, RoutedEventArgs e)
     {
         if (_recorder is null) return;
+        ResetAutoScroll();
         _recordingTimer.Stop();
         var recordingDuration = _recorder.Elapsed;
         RecordButton.IsEnabled = false;
