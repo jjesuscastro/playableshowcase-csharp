@@ -12,6 +12,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using System.Text.Json;
 using System.Reflection;
@@ -23,6 +24,40 @@ namespace PlayableRecorder;
 public partial class MainWindow : Window
 {
     private const uint MapVirtualKeyToScanCode = 0;
+    private const int WmGetMinMaxInfo = 0x0024;
+    private const uint MonitorDefaultToNearest = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeMinMaxInfo
+    {
+        public NativePoint Reserved;
+        public NativePoint MaxSize;
+        public NativePoint MaxPosition;
+        public NativePoint MinTrackSize;
+        public NativePoint MaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct NativeMonitorInfo
+    {
+        public int Size;
+        public NativeRect Monitor;
+        public NativeRect Work;
+        public uint Flags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref NativeMonitorInfo info);
 
     [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW", ExactSpelling = true)]
     private static extern uint MapVirtualKey(uint virtualKey, uint mapType);
@@ -85,6 +120,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SourceInitialized += MainWindow_SourceInitialized;
         _timestampCopyFeedbackTimer.Tick += (_, _) => RestoreTimestampCopyFeedback();
         _automaticUpdateCheckTimer.Tick += async (_, _) => await CheckForUpdatesAsync(manual: false);
         _audioOutputRefreshTimer.Tick += (_, _) =>
@@ -169,6 +205,36 @@ public partial class MainWindow : Window
             _toastTimer?.Stop();
             ShutdownBrowser();
         };
+    }
+
+    private void MainWindow_SourceInitialized(object? sender, EventArgs e)
+    {
+        if (PresentationSource.FromVisual(this) is HwndSource source)
+            source.AddHook(MainWindow_WindowMessageHook);
+    }
+
+    private static IntPtr MainWindow_WindowMessageHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message != WmGetMinMaxInfo) return IntPtr.Zero;
+        var monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        if (monitor == IntPtr.Zero) return IntPtr.Zero;
+        var monitorInfo = new NativeMonitorInfo { Size = Marshal.SizeOf<NativeMonitorInfo>() };
+        if (!GetMonitorInfo(monitor, ref monitorInfo)) return IntPtr.Zero;
+
+        var minMax = Marshal.PtrToStructure<NativeMinMaxInfo>(lParam);
+        minMax.MaxPosition = new NativePoint
+        {
+            X = monitorInfo.Work.Left - monitorInfo.Monitor.Left,
+            Y = monitorInfo.Work.Top - monitorInfo.Monitor.Top
+        };
+        minMax.MaxSize = new NativePoint
+        {
+            X = monitorInfo.Work.Right - monitorInfo.Work.Left,
+            Y = monitorInfo.Work.Bottom - monitorInfo.Work.Top
+        };
+        Marshal.StructureToPtr(minMax, lParam, fDeleteOld: false);
+        handled = true;
+        return IntPtr.Zero;
     }
 
     private async Task<bool> InitializeSurfaceAsync()
