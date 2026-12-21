@@ -1893,7 +1893,6 @@ public partial class MainWindow : Window
             performanceReported = true;
             var videosFolder = GetDefaultVideoSaveFolder();
             Directory.CreateDirectory(videosFolder);
-            var lastSaveFolder = GetLastVideoSaveFolder();
             var saveFolder = _recordingChecklistItem?.VideoSaveFolderPath;
             if (string.IsNullOrWhiteSpace(saveFolder) || !Directory.Exists(saveFolder))
             {
@@ -1904,7 +1903,7 @@ public partial class MainWindow : Window
                     var folderDialog = new OpenFolderDialog
                     {
                         Title = $"Choose a parent folder for {htmlFolderName}",
-                        InitialDirectory = Directory.Exists(lastSaveFolder) ? lastSaveFolder : videosFolder
+                        InitialDirectory = videosFolder
                     };
                     var parentFolder = folderDialog.ShowDialog(this) == true
                         ? folderDialog.FolderName
@@ -1943,7 +1942,6 @@ public partial class MainWindow : Window
                 File.Copy(completedFile, destination, overwrite: true);
                 File.Delete(completedFile);
             }
-            SaveLastVideoSaveFolder(Path.GetDirectoryName(destination)!);
             _recorder.CleanupTemporaryFiles();
             if (_recordingChecklistItem is not null)
             {
@@ -2325,40 +2323,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string GetLastVideoSaveFolder()
-    {
-        try
-        {
-            var settingsPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "PlayableRecorder", "last-video-save-folder.txt");
-            var folder = File.ReadAllText(settingsPath).Trim();
-            if (Directory.Exists(folder)) return folder;
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-        return GetDefaultVideoSaveFolder();
-    }
-
     private static string GetDefaultVideoSaveFolder()
     {
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (string.IsNullOrWhiteSpace(userProfile))
             userProfile = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return Path.Combine(userProfile, "Videos", "PlayableShowcase");
-    }
-
-    private static void SaveLastVideoSaveFolder(string folder)
-    {
-        try
-        {
-            var settingsDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlayableRecorder");
-            Directory.CreateDirectory(settingsDirectory);
-            File.WriteAllText(Path.Combine(settingsDirectory, "last-video-save-folder.txt"), folder);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 
     private const string DemoHtml = """
