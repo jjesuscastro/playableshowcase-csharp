@@ -9,6 +9,8 @@ namespace PlayableRecorder;
 internal sealed class Mp4Recorder : IDisposable
 {
     private const int DefaultEncoderQuality = 85;
+    private static readonly TimeSpan EncoderNoProgressTimeout = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan MuxNoProgressTimeout = TimeSpan.FromMinutes(2);
     private static readonly SemaphoreSlim HardwareEncoderProbeLock = new(1, 1);
     private static bool? _hardwareEncodingAvailable;
     private static string _hardwareEncodingDiagnostic = "Hardware encoder has not been probed.";
@@ -113,6 +115,7 @@ internal sealed class Mp4Recorder : IDisposable
             videoEncoder = StartVideoEncoder(encodedVideoPath, fps, width, height,
                 encoderQuality, hardwareEncoding: false);
         }
+        LogEncoderDiagnostic($"Recording encoder started with mode={(useHardwareEncoding ? "hardware" : "software")}, pixel format=nv12, fps={fps}.");
         WasapiRecorder? audioCapture = null;
         WaveFileWriter? audioWriter = null;
         Mp4Recorder? recorder = null;
@@ -187,21 +190,103 @@ internal sealed class Mp4Recorder : IDisposable
         await _audioStopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
         _audioPackets.Writer.TryComplete();
         if (_audioTask is not null) await _audioTask;
-        if (_videoTask is not null) await _videoTask;
+
+        var encoderStalled = false;
+        string? encoderProblem = null;
+        if (_videoTask is not null)
+        {
+            try
+            {
+                await WaitForTaskProgressAsync(_videoTask, () => Interlocked.Read(ref _encodedFrames),
+                    EncoderNoProgressTimeout, "video frame feed");
+            }
+            catch (TimeoutException)
+            {
+                encoderStalled = true;
+                encoderProblem = "Video frame feed stalled or exceeded its duration-based safety limit.";
+                LogEncoderDiagnostic(encoderProblem);
+                TryKillVideoEncoder();
+                try { await _videoTask; } catch { }
+            }
+            catch (Exception ex)
+            {
+                encoderProblem = $"Video frame feed failed: {ex.Message}";
+                LogEncoderDiagnostic(encoderProblem);
+                TryKillVideoEncoder();
+                try { await _videoTask; } catch { }
+            }
+        }
         await _audioCapture.DisposeAsync();
         PadAudioToDuration(durationSeconds);
         _audioWriter.Dispose();
-        await _videoEncoder.StandardInput.BaseStream.FlushAsync();
-        _videoEncoder.StandardInput.Close();
-        await _videoEncoder.WaitForExitAsync();
-        var encoderErrors = await _videoEncoderErrors;
-        var encoderExitCode = _videoEncoder.ExitCode;
+
+        if (!encoderStalled && !_videoEncoder.HasExited)
+        {
+            try
+            {
+                _videoEncoder.StandardInput.BaseStream.Close();
+                await WaitForProcessProgressAsync(_videoEncoder, _encodedVideoPath,
+                    EncoderNoProgressTimeout, "H.264 encoder finalization");
+            }
+            catch (TimeoutException)
+            {
+                encoderStalled = true;
+                encoderProblem = "H.264 encoder finalization stalled or exceeded its duration-based safety limit.";
+                LogEncoderDiagnostic(encoderProblem);
+                TryKillVideoEncoder();
+            }
+            catch (Exception ex)
+            {
+                encoderProblem ??= $"Could not close H.264 encoder input: {ex.Message}";
+                LogEncoderDiagnostic(encoderProblem);
+                TryKillVideoEncoder();
+            }
+        }
+        if (_videoEncoder.HasExited is false)
+        {
+            TryKillVideoEncoder();
+            try { await _videoEncoder.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
+        }
+        string encoderErrors;
+        try { encoderErrors = await _videoEncoderErrors.WaitAsync(TimeSpan.FromSeconds(10)); }
+        catch (TimeoutException) { encoderErrors = "Encoder diagnostics stream did not close after process shutdown."; }
+        var encoderExitCode = _videoEncoder.HasExited ? _videoEncoder.ExitCode : -1;
         _videoEncoder.Dispose();
         if (encoderExitCode != 0)
-            throw new InvalidOperationException($"H.264 encoding failed.\n{encoderErrors}");
+        {
+            encoderProblem ??= $"H.264 encoder exited with code {encoderExitCode}: {encoderErrors}";
+            LogEncoderDiagnostic(encoderProblem);
+        }
 
         var ffmpeg = FindFfmpeg();
         var duration = durationSeconds.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+        if (encoderStalled || encoderExitCode != 0 || encoderProblem is not null)
+        {
+            LogEncoderDiagnostic("Attempting software H.264/yuv420p recovery from the encoded video stream.");
+            await RunMuxAsync(ffmpeg, duration, durationSeconds, softwareYuv420pRecovery: true);
+            return _outputPath;
+        }
+
+        try
+        {
+            await RunMuxAsync(ffmpeg, duration, durationSeconds, softwareYuv420pRecovery: false);
+        }
+        catch (Exception ex)
+        {
+            LogEncoderDiagnostic($"Standard MP4 mux failed: {ex.Message}");
+            if (!File.Exists(_encodedVideoPath) || new FileInfo(_encodedVideoPath).Length == 0) throw;
+            LogEncoderDiagnostic("Retrying MP4 finalization with software H.264/yuv420p encoding.");
+            await RunMuxAsync(ffmpeg, duration, durationSeconds, softwareYuv420pRecovery: true);
+        }
+        return _outputPath;
+    }
+
+    private async Task RunMuxAsync(string ffmpeg, string duration, double durationSeconds,
+        bool softwareYuv420pRecovery)
+    {
+        if (!File.Exists(_encodedVideoPath) || new FileInfo(_encodedVideoPath).Length == 0)
+            throw new InvalidOperationException("No encoded video data is available to finalize the MP4.");
+
         var startInfo = new ProcessStartInfo(ffmpeg)
         {
             UseShellExecute = false,
@@ -209,18 +294,103 @@ internal sealed class Mp4Recorder : IDisposable
             RedirectStandardError = true,
             WorkingDirectory = AppContext.BaseDirectory
         };
-        foreach (var argument in new[]
+        var arguments = new List<string> { "-y", "-hide_banner", "-loglevel", "error" };
+        if (softwareYuv420pRecovery) arguments.AddRange(["-fflags", "+discardcorrupt"]);
+        arguments.AddRange([
+            "-r", _fps.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "-i", _encodedVideoPath, "-i", _audioPath, "-af", "apad", "-t", duration
+        ]);
+        if (softwareYuv420pRecovery)
         {
-            "-y", "-hide_banner", "-loglevel", "error", "-r", _fps.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "-i", _encodedVideoPath, "-i", _audioPath, "-af", "apad", "-t", duration,
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", _outputPath
-        }) startInfo.ArgumentList.Add(argument);
+            arguments.AddRange([
+                "-c:v", "h264_mf", "-hw_encoding", "0", "-rate_control", "quality", "-scenario", "archive",
+                "-quality", EncoderQuality.ToString(System.Globalization.CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p"
+            ]);
+        }
+        else
+        {
+            arguments.AddRange(["-c:v", "copy"]);
+        }
+        arguments.AddRange(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", _outputPath]);
+        foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
+
+        try { if (File.Exists(_outputPath)) File.Delete(_outputPath); } catch { }
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("FFmpeg could not be started.");
-        var errors = await process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
+        var errorsTask = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await WaitForProcessProgressAsync(process, _outputPath, MuxNoProgressTimeout,
+                softwareYuv420pRecovery ? "software MP4 recovery" : "MP4 mux");
+        }
+        catch (TimeoutException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
+            var errorsOnTimeout = await errorsTask;
+            throw new TimeoutException($"FFmpeg {(softwareYuv420pRecovery ? "software recovery" : "MP4 mux")} stopped producing output and using CPU for {MuxNoProgressTimeout.TotalMinutes:0.#} minutes while finalizing a {durationSeconds:0}-second recording. {errorsOnTimeout}");
+        }
+        var errors = await errorsTask;
         if (process.ExitCode != 0)
-            throw new InvalidOperationException($"MP4 encoding failed.\n{errors}");
-        return _outputPath;
+            throw new InvalidOperationException($"FFmpeg {(softwareYuv420pRecovery ? "software recovery" : "MP4 mux")} failed with exit code {process.ExitCode}.\n{errors}");
+        LogEncoderDiagnostic(softwareYuv420pRecovery ? "Software H.264/yuv420p recovery completed." : "MP4 mux completed.");
+    }
+
+    private static async Task WaitForTaskProgressAsync(Task task, Func<long> readProgress,
+        TimeSpan noProgressTimeout, string stage)
+    {
+        var lastProgressAt = Stopwatch.GetTimestamp();
+        var previousProgress = readProgress();
+        while (!task.IsCompleted)
+        {
+            try { await task.WaitAsync(TimeSpan.FromMilliseconds(250)); }
+            catch (TimeoutException) { }
+            var now = Stopwatch.GetTimestamp();
+            var progress = readProgress();
+            if (progress != previousProgress)
+            {
+                previousProgress = progress;
+                lastProgressAt = now;
+            }
+            if (now - lastProgressAt >= noProgressTimeout.TotalSeconds * Stopwatch.Frequency)
+                throw new TimeoutException($"{stage} made no progress for {noProgressTimeout.TotalSeconds:0} seconds.");
+        }
+        await task;
+    }
+
+    private static async Task WaitForProcessProgressAsync(Process process, string progressPath,
+        TimeSpan noProgressTimeout, string stage)
+    {
+        var lastProgressAt = Stopwatch.GetTimestamp();
+        var previousLength = GetFileLength(progressPath);
+        var previousCpuTime = process.TotalProcessorTime;
+        while (!process.HasExited)
+        {
+            await Task.Delay(500);
+            if (process.HasExited) break;
+            var now = Stopwatch.GetTimestamp();
+            var length = GetFileLength(progressPath);
+            var cpuTime = process.TotalProcessorTime;
+            if (length != previousLength || cpuTime > previousCpuTime)
+            {
+                previousLength = length;
+                previousCpuTime = cpuTime;
+                lastProgressAt = now;
+            }
+            if (now - lastProgressAt >= noProgressTimeout.TotalSeconds * Stopwatch.Frequency)
+                throw new TimeoutException($"{stage} stopped producing output and using CPU for {noProgressTimeout.TotalSeconds:0} seconds.");
+        }
+        await process.WaitForExitAsync();
+    }
+
+    private static long GetFileLength(string path)
+    {
+        try { return File.Exists(path) ? new FileInfo(path).Length : -1; }
+        catch { return -1; }
+    }
+
+    private void TryKillVideoEncoder()
+    {
+        try { if (!_videoEncoder.HasExited) _videoEncoder.Kill(entireProcessTree: true); } catch { }
     }
 
     public async Task CancelAsync()
@@ -421,7 +591,7 @@ internal sealed class Mp4Recorder : IDisposable
             _hardwareEncodingDiagnostic = _hardwareEncodingAvailable.Value
                 ? "h264_mf hardware probe succeeded (NV12 output)."
                 : $"h264_mf hardware probe exited {probe.ExitCode}: {errors}";
-            LogHardwareEncodingDiagnostic(_hardwareEncodingDiagnostic);
+            LogEncoderDiagnostic(_hardwareEncodingDiagnostic);
         }
         catch (Exception ex)
         {
@@ -442,7 +612,7 @@ internal sealed class Mp4Recorder : IDisposable
                 }
                 catch { }
             }
-            LogHardwareEncodingDiagnostic(_hardwareEncodingDiagnostic);
+            LogEncoderDiagnostic(_hardwareEncodingDiagnostic);
         }
         finally
         {
@@ -482,7 +652,7 @@ internal sealed class Mp4Recorder : IDisposable
         return Process.Start(startInfo) ?? throw new InvalidOperationException("FFmpeg video encoder could not be started.");
     }
 
-    private static void LogHardwareEncodingDiagnostic(string message)
+    private static void LogEncoderDiagnostic(string message)
     {
         try
         {
