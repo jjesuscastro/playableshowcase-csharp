@@ -260,7 +260,7 @@ public partial class MainWindow : Window
         AutoScrollButton.Foreground = _autoScrollEnabled
             ? (Brush)FindResource("AccentBrush")
             : new SolidColorBrush(Color.FromRgb(242, 243, 247));
-        _surface?.SetAutoScroll(_autoScrollEnabled, 70);
+        _surface?.SetAutoScroll(_autoScrollEnabled, 85);
     }
 
     private void ResetAutoScroll()
@@ -268,7 +268,7 @@ public partial class MainWindow : Window
         _autoScrollEnabled = false;
         AutoScrollButton.Content = "Auto scroll";
         AutoScrollButton.Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247));
-        _surface?.SetAutoScroll(false, 70);
+        _surface?.SetAutoScroll(false, 85);
     }
 
     private void SetBusy(string? message)
@@ -529,6 +529,7 @@ public partial class MainWindow : Window
 
     private async Task RefreshHtmlForRecordingAsync()
     {
+        ResetAutoScroll();
         if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
         if (_sourcePath is null) await _surface.LoadHtmlAsync(DemoHtml);
         else
@@ -1316,6 +1317,7 @@ public partial class MainWindow : Window
 
     private async Task LoadChecklistItemAsync(HtmlChecklistItem item)
     {
+        ResetAutoScroll();
         var scanGeneration = ++_redirectScanGeneration;
         var previewLoaded = false;
         OutcomeBox.SelectedIndex = 2;

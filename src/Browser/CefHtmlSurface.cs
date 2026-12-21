@@ -8,6 +8,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace PlayableRecorder;
 
@@ -41,6 +42,9 @@ internal sealed class CefHtmlSurface : IDisposable
     private readonly ChromiumWebBrowser _browser;
     private readonly ObsLocalFileHandler _localFileHandler = new();
     private readonly NavigationGuardState _navigationGuard = new();
+    private readonly DispatcherTimer _autoScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private double _autoScrollWheelRemainder;
+    private double _autoScrollSpeed = 85;
     public event Action<SharedVideoFrame>? FramePainted;
     public event Action<string, string>? NavigationBlocked;
 
@@ -61,6 +65,7 @@ internal sealed class CefHtmlSurface : IDisposable
         _browser.DeviceScaleFactor = DeviceScaleFactor;
         _browser.BrowserInitialized += (_, _) => _browserInitialized.TrySetResult();
         _browser.Paint += OnPaint;
+        _autoScrollTimer.Tick += AutoScrollTimer_Tick;
         _browser.CreateBrowser();
     }
 
@@ -235,13 +240,23 @@ internal sealed class CefHtmlSurface : IDisposable
 
     public void SetAutoScroll(bool enabled, double pixelsPerSecond)
     {
+        _autoScrollSpeed = Math.Clamp(pixelsPerSecond, 20, 600);
+        _autoScrollWheelRemainder = 0;
+        if (enabled && _browser.IsBrowserInitialized) _autoScrollTimer.Start();
+        else _autoScrollTimer.Stop();
+    }
+
+    private void AutoScrollTimer_Tick(object? sender, EventArgs e)
+    {
         if (!_browser.IsBrowserInitialized) return;
 
-        var speed = Math.Clamp(pixelsPerSecond, 20, 600).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var script = enabled
-            ? $$"""(() => { window.__playableRecorderAutoScrollSpeed = {{speed}}; if (window.__playableRecorderAutoScrollRunning) return; window.__playableRecorderAutoScrollRunning = true; let previous = performance.now(); const step = now => { if (!window.__playableRecorderAutoScrollRunning) return; const dt = Math.min((now - previous) / 1000, 0.1); previous = now; const x = Math.floor(innerWidth / 2), y = Math.floor(innerHeight / 2); let target = document.elementFromPoint(x, y); while (target && target !== document.body && target !== document.documentElement && target.scrollHeight <= target.clientHeight + 1) target = target.parentElement; if (!target || target === document.body || target === document.documentElement) target = document.scrollingElement || document.documentElement; const max = target.scrollHeight - target.clientHeight; if (max <= 0 || target.scrollTop >= max - 1) { window.__playableRecorderAutoScrollRunning = false; return; } target.scrollTop = Math.min(max, target.scrollTop + window.__playableRecorderAutoScrollSpeed * dt); requestAnimationFrame(step); }; requestAnimationFrame(step); })();"""
-            : "window.__playableRecorderAutoScrollRunning = false;";
-        _browser.ExecuteScriptAsync(script);
+        // CEF's Windows wheel input uses 120 units per notch; Chromium maps that
+        // to roughly 100 CSS pixels. Accumulate fractional units for smooth speed.
+        _autoScrollWheelRemainder += _autoScrollSpeed * 120d / 100d * _autoScrollTimer.Interval.TotalSeconds;
+        var delta = (int)_autoScrollWheelRemainder;
+        if (delta == 0) return;
+        _autoScrollWheelRemainder -= delta;
+        SendMouseWheel(ViewportWidth / 2, ViewportHeight / 2, -delta, CefEventFlags.None);
     }
 
     public async Task PausePageAsync()
@@ -381,6 +396,8 @@ internal sealed class CefHtmlSurface : IDisposable
 
     public void Dispose()
     {
+        _autoScrollTimer.Stop();
+        _autoScrollTimer.Tick -= AutoScrollTimer_Tick;
         _browser.Paint -= OnPaint;
         _browser.Dispose();
         foreach (var previewPath in _temporaryVideoPreviewHtmlPaths.ToArray())
