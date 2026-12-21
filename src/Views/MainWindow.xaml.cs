@@ -63,6 +63,10 @@ public partial class MainWindow : Window
     private bool _useAbsoluteHtmlHandler;
     private bool _skipCloseConfirmation;
     private bool _browserShutdown;
+    private string? _trimVideoPath;
+    private double _trimVideoDuration;
+    private double _trimStart;
+    private double _trimEnd;
     private CancellationTokenSource? _updateDownloadCancellation;
     private TaskCompletionSource<bool>? _toastActionCompletion;
     private string? _sessionFilePath;
@@ -177,13 +181,26 @@ public partial class MainWindow : Window
                 "PlayableRecorder", "CefCache");
             Directory.CreateDirectory(cachePath);
             var cefLogPath = Path.Combine(Path.GetDirectoryName(cachePath)!, "cef.log");
-            var cefSettings = new CefSettings
+            CefSettings cefSettings;
+            for (var attempt = 1; ; attempt++)
             {
-                CachePath = cachePath,
-                Locale = "en-US",
-                LogFile = cefLogPath,
-                LogSeverity = CefSharp.LogSeverity.Warning
-            };
+                try
+                {
+                    cefSettings = new CefSettings
+                    {
+                        CachePath = cachePath,
+                        Locale = "en-US",
+                        LogFile = cefLogPath,
+                        LogSeverity = CefSharp.LogSeverity.Warning
+                    };
+                    break;
+                }
+                catch (FileLoadException ex) when (attempt < 10 && ex.Message.Contains("0x80070020", StringComparison.OrdinalIgnoreCase))
+                {
+                    FooterLabel.Text = "Waiting for Chromium files to become available...";
+                    await Task.Delay(TimeSpan.FromSeconds(1));
+                }
+            }
 #if CEF_SINGLE_FILE
             cefSettings.BrowserSubprocessPath = Environment.ProcessPath
                 ?? throw new InvalidOperationException("Unable to locate the single-file application executable.");
@@ -255,6 +272,13 @@ public partial class MainWindow : Window
 
     private void AutoScroll_Click(object sender, RoutedEventArgs e)
     {
+        if (_trimVideoPath is not null)
+        {
+            var showTrim = VideoTrimPanel.Visibility != Visibility.Visible;
+            VideoTrimPanel.Visibility = showTrim ? Visibility.Visible : Visibility.Collapsed;
+            AutoScrollButton.Content = showTrim ? "Hide trim" : "Trim Video";
+            return;
+        }
         _autoScrollEnabled = !_autoScrollEnabled;
         AutoScrollButton.Content = _autoScrollEnabled ? "Stop scrolling" : "Auto scroll";
         AutoScrollButton.Foreground = _autoScrollEnabled
@@ -266,7 +290,7 @@ public partial class MainWindow : Window
     private void ResetAutoScroll()
     {
         _autoScrollEnabled = false;
-        AutoScrollButton.Content = "Auto scroll";
+        AutoScrollButton.Content = _trimVideoPath is null ? "Auto scroll" : "Trim Video";
         AutoScrollButton.Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247));
         _surface?.SetAutoScroll(false, 85);
     }
@@ -529,6 +553,8 @@ public partial class MainWindow : Window
 
     private async Task RefreshHtmlForRecordingAsync()
     {
+        _trimVideoPath = null;
+        VideoTrimPanel.Visibility = Visibility.Collapsed;
         ResetAutoScroll();
         if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
         if (_sourcePath is null) await _surface.LoadHtmlAsync(DemoHtml);
@@ -1317,6 +1343,8 @@ public partial class MainWindow : Window
 
     private async Task LoadChecklistItemAsync(HtmlChecklistItem item)
     {
+        _trimVideoPath = null;
+        VideoTrimPanel.Visibility = Visibility.Collapsed;
         ResetAutoScroll();
         var scanGeneration = ++_redirectScanGeneration;
         var previewLoaded = false;
@@ -1364,11 +1392,176 @@ public partial class MainWindow : Window
         {
             PreviewCtaBanner.Visibility = Visibility.Collapsed;
             await _surface.LoadVideoPreviewAsync(videoPath);
+            _trimVideoPath = Path.GetFullPath(videoPath);
+            _autoScrollEnabled = false;
+            _surface.SetAutoScroll(false, 85);
+            AutoScrollButton.Content = "Trim Video";
+            AutoScrollButton.Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247));
+            _trimVideoDuration = 0;
+            VideoTrimPanel.Visibility = Visibility.Collapsed;
+            for (var attempt = 0; attempt < 40 && _trimVideoDuration <= 0; attempt++)
+            {
+                await Task.Delay(100);
+                _trimVideoDuration = await _surface.GetVideoPreviewDurationAsync();
+            }
+            if (_trimVideoDuration > 0)
+            {
+                _trimStart = 0;
+                _trimEnd = _trimVideoDuration;
+                UpdateTrimTrack();
+                UpdateTrimRangeLabel();
+            }
         }
         catch (Exception ex)
         {
             LogApplicationException("Loading saved video preview", ex);
             ShowCopyableErrorToast("The recording was saved, but its preview could not be loaded.", ex.ToString());
+        }
+    }
+
+    private void TrimTrackCanvas_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateTrimTrack();
+
+    private async void TrimStartThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (_trimVideoDuration <= 0) return;
+        var usableWidth = Math.Max(1, TrimTrackCanvas.ActualWidth - TrimStartThumb.Width);
+        _trimStart = Math.Clamp(_trimStart + e.HorizontalChange / usableWidth * _trimVideoDuration, 0, _trimEnd - 0.04);
+        UpdateTrimTrack();
+        UpdateTrimRangeLabel();
+        if (_surface is not null) await _surface.SeekVideoPreviewAsync(_trimStart);
+    }
+
+    private async void TrimEndThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (_trimVideoDuration <= 0) return;
+        var usableWidth = Math.Max(1, TrimTrackCanvas.ActualWidth - TrimEndThumb.Width);
+        _trimEnd = Math.Clamp(_trimEnd + e.HorizontalChange / usableWidth * _trimVideoDuration, _trimStart + 0.04, _trimVideoDuration);
+        UpdateTrimTrack();
+        UpdateTrimRangeLabel();
+        if (_surface is not null) await _surface.SeekVideoPreviewAsync(_trimEnd);
+    }
+
+    private void TrimTrackCanvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_trimVideoDuration <= 0) return;
+        var ratio = Math.Clamp((e.GetPosition(TrimTrackCanvas).X - TrimStartThumb.Width / 2) /
+            Math.Max(1, TrimTrackCanvas.ActualWidth - TrimStartThumb.Width), 0, 1);
+        var value = ratio * _trimVideoDuration;
+        var movingStart = Math.Abs(value - _trimStart) <= Math.Abs(value - _trimEnd);
+        if (movingStart)
+            _trimStart = Math.Clamp(value, 0, _trimEnd - 0.04);
+        else
+            _trimEnd = Math.Clamp(value, _trimStart + 0.04, _trimVideoDuration);
+        UpdateTrimTrack();
+        UpdateTrimRangeLabel();
+        if (_surface is not null) _ = _surface.SeekVideoPreviewAsync(movingStart ? _trimStart : _trimEnd);
+    }
+
+    private void UpdateTrimTrack()
+    {
+        var width = TrimTrackCanvas.ActualWidth;
+        if (width <= 0) return;
+        var usableWidth = Math.Max(0, width - TrimStartThumb.Width);
+        var startX = usableWidth * (_trimVideoDuration > 0 ? _trimStart / _trimVideoDuration : 0);
+        var endX = usableWidth * (_trimVideoDuration > 0 ? _trimEnd / _trimVideoDuration : 1);
+        TrimTrack.Width = width;
+        Canvas.SetLeft(TrimStartThumb, startX);
+        Canvas.SetLeft(TrimEndThumb, endX);
+        Canvas.SetLeft(TrimSelectedTrack, startX + TrimStartThumb.Width / 2);
+        TrimSelectedTrack.Width = Math.Max(0, endX - startX);
+    }
+
+    private void UpdateTrimRangeLabel() => TrimRangeLabel.Text =
+        $"{FormatTrimTime(_trimStart)} – {FormatTrimTime(_trimEnd)}";
+
+    private static string FormatTrimTime(double seconds) => TimeSpan.FromSeconds(Math.Max(0, seconds)).ToString(@"mm\:ss\.f");
+
+    private async void PlayTrimButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_surface is not null && _trimVideoDuration > 0)
+            await _surface.PlayVideoPreviewRangeAsync(_trimStart, _trimEnd);
+    }
+
+    private async void SaveTrimButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_trimVideoPath is null || _trimVideoDuration <= 0 || _surface is null) return;
+        var start = _trimStart;
+        var end = _trimEnd;
+        if (end - start < 0.05)
+        {
+            ShowToast("Choose a trim range longer than one frame.", warning: true);
+            return;
+        }
+        var sourcePath = _trimVideoPath;
+        var saveDialog = new SaveFileDialog
+        {
+            Title = "Save trimmed video",
+            Filter = "MP4 video (*.mp4)|*.mp4",
+            DefaultExt = ".mp4",
+            AddExtension = true,
+            OverwritePrompt = false,
+            InitialDirectory = Path.GetDirectoryName(sourcePath),
+            FileName = Path.GetFileName(sourcePath)
+        };
+        if (saveDialog.ShowDialog(this) != true) return;
+        var destinationPath = Path.GetFullPath(saveDialog.FileName);
+        if (File.Exists(destinationPath))
+        {
+            var isSameFileName = string.Equals(Path.GetFileName(destinationPath), Path.GetFileName(sourcePath), StringComparison.OrdinalIgnoreCase);
+            var prompt = isSameFileName
+                ? $"'{Path.GetFileName(destinationPath)}' already exists. Replace it with the trimmed video?"
+                : $"'{destinationPath}' already exists. Replace it?";
+            if (MessageBox.Show(this, prompt, "Confirm overwrite", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                return;
+        }
+        var temporaryPath = Path.Combine(Path.GetDirectoryName(destinationPath)!, $".{Path.GetFileNameWithoutExtension(destinationPath)}.trim-{Guid.NewGuid():N}.mp4");
+        try
+        {
+            SaveTrimButton.IsEnabled = false;
+            SetBusy("Saving trimmed video...");
+            await Dispatcher.Yield(DispatcherPriority.Render);
+            var ffmpeg = Path.Combine(AppContext.BaseDirectory, "ffmpeg", "bin", "ffmpeg.exe");
+            if (!File.Exists(ffmpeg)) ffmpeg = Path.Combine(AppContext.BaseDirectory, "ffmpeg", "win-x64", "ffmpeg.exe");
+            if (!File.Exists(ffmpeg)) ffmpeg = Path.Combine(AppContext.BaseDirectory, "ffmpeg", "ffmpeg.exe");
+            if (!File.Exists(ffmpeg)) ffmpeg = Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe");
+            if (!File.Exists(ffmpeg)) throw new FileNotFoundException("FFmpeg is missing from the application folder.");
+            var info = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+            foreach (var arg in new[] { "-y", "-hide_banner", "-loglevel", "error", "-ss", start.ToString(System.Globalization.CultureInfo.InvariantCulture), "-i", sourcePath, "-t", (end - start).ToString(System.Globalization.CultureInfo.InvariantCulture), "-map", "0:v:0", "-map", "0:a?", "-c:v", "h264_mf", "-hw_encoding", "0", "-rate_control", "quality", "-scenario", "archive", "-quality", "18", "-pix_fmt", "nv12", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temporaryPath }) info.ArgumentList.Add(arg);
+            using var process = Process.Start(info) ?? throw new InvalidOperationException("FFmpeg could not be started.");
+            var errorsTask = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            var errors = await errorsTask;
+            if (process.ExitCode != 0) throw new InvalidOperationException($"Could not trim video: {errors}");
+            await _surface.UnloadVideoPreviewAsync();
+            await MoveTrimmedFileWithRetryAsync(temporaryPath, destinationPath);
+            await ShowSavedVideoPreviewAsync(destinationPath);
+            FooterLabel.Text = $"Trimmed and saved · {destinationPath}";
+        }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); } catch { }
+            ShowErrorDialog(ex, "Unable to trim video");
+        }
+        finally
+        {
+            SetBusy(null);
+            SaveTrimButton.IsEnabled = true;
+        }
+    }
+
+    private static async Task MoveTrimmedFileWithRetryAsync(string sourcePath, string destinationPath)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(sourcePath, destinationPath, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (attempt < 10 && ex is IOException or UnauthorizedAccessException)
+            {
+                await Task.Delay(300);
+            }
         }
     }
 
@@ -1550,6 +1743,8 @@ public partial class MainWindow : Window
             try
             {
                 if (_surface is null) throw new InvalidOperationException("The browser surface is not ready.");
+                _trimVideoPath = null;
+                VideoTrimPanel.Visibility = Visibility.Collapsed;
                 ResetAutoScroll();
                 var fps = FrameRateBox.SelectedIndex == 0 ? 30 : 60;
                 _recordingFps = fps;
@@ -1617,6 +1812,7 @@ public partial class MainWindow : Window
 
         RecordButton.IsEnabled = false;
         CancelRecordingButton.Visibility = Visibility.Collapsed;
+        ResetAutoScroll();
         _recordingTimer.Stop();
         var recordingDuration = _recorder.Elapsed;
         var performanceReported = false;
@@ -1750,6 +1946,7 @@ public partial class MainWindow : Window
     private async void CancelRecording_Click(object sender, RoutedEventArgs e)
     {
         if (_recorder is null) return;
+        ResetAutoScroll();
         ResetAutoScroll();
         _recordingTimer.Stop();
         var recordingDuration = _recorder.Elapsed;

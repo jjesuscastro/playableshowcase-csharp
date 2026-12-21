@@ -110,7 +110,7 @@
       <Border Grid.Column="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource StrokeBrush}"
               BorderThickness="1" CornerRadius="11" Padding="12">
         <Grid>
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <DockPanel Margin="2,0,2,8">
             <TextBlock Text="LIVE PREVIEW" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
             <TextBlock x:Name="RecordingTimerLabel" Text="00:00:00" Visibility="Collapsed"
@@ -144,6 +144,28 @@
           <Button x:Name="AutoScrollButton" Grid.Row="1" Content="Auto scroll" Click="AutoScroll_Click"
                   Padding="8,3" FontSize="9" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,2,0"
                   ToolTip="Scroll down inside the playable at 85 px/s" />
+          <StackPanel x:Name="VideoTrimPanel" Grid.Row="2" Visibility="Collapsed" Margin="2,8,2,0">
+            <DockPanel Margin="0,0,0,2">
+              <TextBlock Text="TRIM RANGE" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />
+              <TextBlock x:Name="TrimRangeLabel" DockPanel.Dock="Right" Text="00:00.0 – 00:00.0" FontSize="9" Foreground="#FFD9DBE3" Margin="10,0,0,0" />
+            </DockPanel>
+            <Canvas x:Name="TrimTrackCanvas" Height="32" Background="Transparent" SizeChanged="TrimTrackCanvas_SizeChanged"
+                    MouseLeftButtonDown="TrimTrackCanvas_MouseLeftButtonDown" ToolTip="Drag either handle to choose trim start and end">
+              <Border x:Name="TrimTrack" Height="4" Background="#FF343947" CornerRadius="2" Canvas.Top="14" />
+              <Border x:Name="TrimSelectedTrack" Height="4" Background="{StaticResource AccentBrush}" CornerRadius="2" Canvas.Top="14" />
+              <Thumb x:Name="TrimStartThumb" Width="16" Height="24" Canvas.Top="4" DragDelta="TrimStartThumb_DragDelta">
+                <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#FFF2F3F7" BorderBrush="{StaticResource AccentBrush}" BorderThickness="2" CornerRadius="8" /></ControlTemplate></Thumb.Template>
+              </Thumb>
+              <Thumb x:Name="TrimEndThumb" Width="16" Height="24" Canvas.Top="4" DragDelta="TrimEndThumb_DragDelta">
+                <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#FFF2F3F7" BorderBrush="{StaticResource AccentBrush}" BorderThickness="2" CornerRadius="8" /></ControlTemplate></Thumb.Template>
+              </Thumb>
+            </Canvas>
+            <DockPanel>
+              <Button x:Name="PlayTrimButton" Content="Preview selection" Click="PlayTrimButton_Click" Padding="8,4" FontSize="10" />
+              <Button x:Name="SaveTrimButton" DockPanel.Dock="Right" Content="Save trim" Click="SaveTrimButton_Click"
+                      Style="{StaticResource PrimaryButtonStyle}" Padding="10,4" FontSize="10" />
+            </DockPanel>
+          </StackPanel>
         </Grid>
       </Border>
 

@@ -25,6 +25,8 @@ dotnet run
 
 Choose **Add HTMLs** to add one or more files to the checklist, then select an item to load it in the preview. Choose **Record** to refresh the page and start a take, interact with the preview, then choose **Stop**. After the MP4 is finalized, choose where to save it. If that dialog is canceled, the recording is kept in the local `Videos\PlayableShowcase` folder under your Windows user profile.
 
+After saving, use the two trim handles below the video preview to choose new start and end frames. The preview seeks to each handle while you drag. Choose **Preview selection** to play the selected section, then **Save trim** to replace the MP4 in place with the trimmed video.
+
 ## Build a portable folder
 
 ```powershell

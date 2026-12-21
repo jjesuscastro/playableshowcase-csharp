@@ -93,7 +93,7 @@ internal sealed class CefHtmlSurface : IDisposable
         Directory.CreateDirectory(VideoPreviewTempDirectory);
         var previewPath = Path.Combine(VideoPreviewTempDirectory, $"preview-{Guid.NewGuid():N}.html");
         var encodedVideoUri = System.Net.WebUtility.HtmlEncode(new Uri(fullPath, UriKind.Absolute).AbsoluteUri);
-        var html = $$"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08090c;color:#d3d6df;font:14px Segoe UI, sans-serif}video{display:block;width:100%;height:100%;object-fit:contain}#status{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}</style></head><body><video id="saved" controls autoplay playsinline src="{{encodedVideoUri}}"></video><div id="status">Loading saved video...</div><script>const v=document.getElementById('saved'),s=document.getElementById('status');v.addEventListener('loadeddata',()=>s.remove());v.addEventListener('error',()=>{s.textContent='Video failed to load (media error '+(v.error?.code??'unknown')+').';console.error('Saved video preview failed',v.error);});</script></body></html>""";
+        var html = $$$"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08090c;color:#d3d6df;font:14px Segoe UI, sans-serif}video{display:block;width:100%;height:100%;object-fit:contain}#status{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}</style></head><body><video id="saved" controls playsinline src="{{{encodedVideoUri}}}"></video><div id="status">Loading saved video...</div><script>const v=document.getElementById('saved'),s=document.getElementById('status');v.addEventListener('loadeddata',()=>s.remove());v.addEventListener('error',()=>{s.textContent='Video failed to load (media error '+(v.error?.code??'unknown')+').';console.error('Saved video preview failed',v.error);});window.trimPreview={duration:()=>v.duration||0,seek:t=>{v.pause();v.currentTime=Math.max(0,Math.min(v.duration||0,t));},play:(a,b)=>{v.pause();v.currentTime=a;v.play();v.ontimeupdate=()=>{if(v.currentTime>=b){v.pause();v.ontimeupdate=null;}};}};</script></body></html>""";
 
         try
         {
@@ -108,6 +108,24 @@ internal sealed class CefHtmlSurface : IDisposable
             throw;
         }
     }
+
+    public async Task<double> GetVideoPreviewDurationAsync()
+    {
+        var result = await _browser.EvaluateScriptAsync("window.trimPreview?.duration() ?? 0");
+        return result.Success && result.Result is not null
+            ? Convert.ToDouble(result.Result, System.Globalization.CultureInfo.InvariantCulture)
+            : 0;
+    }
+
+    public Task SeekVideoPreviewAsync(double seconds) =>
+        _browser.EvaluateScriptAsync($"window.trimPreview?.seek({seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
+
+    public Task PlayVideoPreviewRangeAsync(double start, double end) =>
+        _browser.EvaluateScriptAsync($"window.trimPreview?.play({start.ToString(System.Globalization.CultureInfo.InvariantCulture)},{end.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
+
+    public Task UnloadVideoPreviewAsync() => LoadHtmlAsync(
+        "<!doctype html><html><body style='margin:0;background:#08090c'></body></html>",
+        "https://playable-recorder.local/video-unloaded/");
 
     public Task LoadFileAsync(string path, bool useAbsoluteHandler = false)
     {
