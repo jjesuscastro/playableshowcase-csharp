@@ -25,8 +25,8 @@ public partial class TutorialWindow : Window
             "After recording every required video for this HTML, click End on its row. This records the end timestamp for the task."),
         new("STEP 6 OF 7", "Repeat for today's tasks",
             "For each remaining HTML, click Start, record the required runs, stop and save each MP4, then click End. Continue until you have completed all tasks assigned for today."),
-        new("STEP 7 OF 7", "Copy timestamps to Sheets",
-            "Click Copy timestamps. In Google Sheets, select the Start Time cell for the first HTML you worked on today and paste (Ctrl+V). The copied start and end times are tab-separated, one queue item per row."),
+        new("STEP 7 OF 7", "Copy sheets information",
+            "Click Copy sheets information and choose Copy timestamps, Copy comments, or Copy video count. Each option copies one row per HTML for pasting into Google Sheets. Empty comments stay as blank rows, and video counts include 0 for HTMLs without saved videos."),
     ];
 
     private int _pageIndex;
@@ -119,7 +119,7 @@ public partial class TutorialWindow : Window
             DrawText(dc, "Win", 566, 294, 10, Color.FromRgb(217, 219, 227));
 
             DrawRounded(dc, new Rect(0, 370, width, 49), Color.FromRgb(16, 19, 26), Colors.Transparent, 0, 0);
-            DrawButton(dc, "Copy timestamps", new Rect(25, 378, 187, 31), Color.FromRgb(32, 36, 49));
+            DrawButton(dc, "Copy sheets information", new Rect(25, 378, 187, 31), Color.FromRgb(32, 36, 49));
             DrawText(dc, "Ready", 234, 388, 10, Color.FromRgb(146, 153, 170));
 
             switch (pageIndex)
@@ -161,6 +161,10 @@ public partial class TutorialWindow : Window
                     break;
                 case 7:
                     Highlight(dc, new Rect(20, 374, 197, 39));
+                    DrawRounded(dc, new Rect(25, 275, 187, 93), Color.FromRgb(25, 29, 39), Color.FromRgb(57, 63, 78), 1, 6);
+                    DrawText(dc, "Copy timestamps", 38, 286, 10, Color.FromRgb(242, 243, 247));
+                    DrawText(dc, "Copy comments", 38, 315, 10, Color.FromRgb(242, 243, 247));
+                    DrawText(dc, "Copy video count", 38, 344, 10, Color.FromRgb(242, 243, 247));
                     DrawRounded(dc, new Rect(382, 269, 334, 91), Color.FromRgb(25, 29, 39), Color.FromRgb(57, 63, 78), 1, 6);
                     DrawText(dc, "Google Sheets", 394, 277, 10, Color.FromRgb(217, 219, 227), true);
                     DrawText(dc, "HTML                         Start Time       End Time", 394, 300, 9, Color.FromRgb(146, 153, 170));
