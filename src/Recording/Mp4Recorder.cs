@@ -115,7 +115,7 @@ internal sealed class Mp4Recorder : IDisposable
             videoEncoder = StartVideoEncoder(encodedVideoPath, fps, width, height,
                 encoderQuality, hardwareEncoding: false);
         }
-        LogEncoderDiagnostic($"Recording encoder started with mode={(useHardwareEncoding ? "hardware" : "software")}, pixel format=nv12, fps={fps}.");
+        LogEncoderDiagnostic($"Recording encoder started with mode={(useHardwareEncoding ? "hardware" : "software")}, pixel format=yuv420p, fps={fps}.");
         WasapiRecorder? audioCapture = null;
         WaveFileWriter? audioWriter = null;
         Mp4Recorder? recorder = null;
@@ -254,8 +254,20 @@ internal sealed class Mp4Recorder : IDisposable
         _videoEncoder.Dispose();
         if (encoderExitCode != 0)
         {
-            encoderProblem ??= $"H.264 encoder exited with code {encoderExitCode}: {encoderErrors}";
+            var exitFailure = $"H.264 encoder exited with code {encoderExitCode}: {encoderErrors}";
+            encoderProblem = string.IsNullOrWhiteSpace(encoderProblem)
+                ? exitFailure
+                : $"{encoderProblem}{Environment.NewLine}{exitFailure}";
             LogEncoderDiagnostic(encoderProblem);
+        }
+
+        var encodedVideoLength = GetFileLength(_encodedVideoPath);
+        if (encodedVideoLength <= 0)
+        {
+            var failureDetails = encoderProblem ?? "The H.264 encoder exited without writing video data.";
+            var message = $"The video encoder produced no H.264 data, so MP4 recovery is not possible.\n{failureDetails}\n{PerformanceSummary}";
+            LogEncoderDiagnostic(message);
+            throw new InvalidOperationException(message);
         }
 
         var ffmpeg = FindFfmpeg();
@@ -589,7 +601,7 @@ internal sealed class Mp4Recorder : IDisposable
             _hardwareEncodingAvailable = probe.ExitCode == 0;
             var errors = await probeErrors;
             _hardwareEncodingDiagnostic = _hardwareEncodingAvailable.Value
-                ? "h264_mf hardware probe succeeded (NV12 output)."
+                ? "h264_mf hardware probe succeeded (yuv420p output)."
                 : $"h264_mf hardware probe exited {probe.ExitCode}: {errors}";
             LogEncoderDiagnostic(_hardwareEncodingDiagnostic);
         }
@@ -646,7 +658,7 @@ internal sealed class Mp4Recorder : IDisposable
             "-an", "-c:v", "h264_mf", "-hw_encoding", hardwareEncoding ? "1" : "0",
             "-rate_control", "quality", "-scenario", "archive", "-quality",
             quality.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "-pix_fmt", "nv12", "-f", "h264", encodedPath
+            "-pix_fmt", "yuv420p", "-f", "h264", encodedPath
         ]);
         foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
         return Process.Start(startInfo) ?? throw new InvalidOperationException("FFmpeg video encoder could not be started.");
