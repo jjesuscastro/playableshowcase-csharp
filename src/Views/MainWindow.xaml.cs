@@ -694,6 +694,32 @@ public partial class MainWindow : Window
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "PlayableRecorder", "html-loading-mode.txt");
 
+    private static string DefaultVideoSaveFolderPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PlayableRecorder", "default-video-save-folder.txt");
+
+    private void ChooseDefaultVideoSaveFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var currentFolder = GetDefaultVideoSaveFolder();
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Choose the default parent folder for new HTMLs",
+            InitialDirectory = Directory.Exists(currentFolder) ? currentFolder : GetFallbackVideoSaveFolder()
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(DefaultVideoSaveFolderPath)!);
+            File.WriteAllText(DefaultVideoSaveFolderPath, Path.GetFullPath(dialog.FolderName));
+            ShowToast($"New HTML recording folders will be created under {dialog.FolderName}.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowToast($"Could not save the default video folder setting: {ex.Message}", warning: true);
+        }
+    }
+
     private static bool GetUseAbsoluteHtmlHandler()
     {
         try
@@ -2375,6 +2401,20 @@ public partial class MainWindow : Window
     }
 
     private static string GetDefaultVideoSaveFolder()
+    {
+        try
+        {
+            var configuredFolder = File.ReadAllText(DefaultVideoSaveFolderPath).Trim();
+            if (!string.IsNullOrWhiteSpace(configuredFolder) && Directory.Exists(configuredFolder))
+                return configuredFolder;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+
+        return GetFallbackVideoSaveFolder();
+    }
+
+    private static string GetFallbackVideoSaveFolder()
     {
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (string.IsNullOrWhiteSpace(userProfile))
