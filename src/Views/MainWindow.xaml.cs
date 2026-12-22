@@ -350,7 +350,7 @@ public partial class MainWindow : Window
         AutoScrollButton.Foreground = _autoScrollEnabled
             ? (Brush)FindResource("AccentBrush")
             : new SolidColorBrush(Color.FromRgb(242, 243, 247));
-        _surface?.SetAutoScroll(_autoScrollEnabled, 85);
+        _surface?.SetAutoScroll(_autoScrollEnabled, 75);
     }
 
     private void ResetAutoScroll()
@@ -358,7 +358,7 @@ public partial class MainWindow : Window
         _autoScrollEnabled = false;
         AutoScrollButton.Content = _trimVideoPath is null ? "Auto scroll" : "Trim Video";
         AutoScrollButton.Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247));
-        _surface?.SetAutoScroll(false, 85);
+        _surface?.SetAutoScroll(false, 75);
     }
 
     private void SetBusy(string? message)
@@ -1558,7 +1558,7 @@ public partial class MainWindow : Window
             await _surface.LoadVideoPreviewAsync(videoPath);
             _trimVideoPath = Path.GetFullPath(videoPath);
             _autoScrollEnabled = false;
-            _surface.SetAutoScroll(false, 85);
+            _surface.SetAutoScroll(false, 75);
             AutoScrollButton.Content = "Trim Video";
             AutoScrollButton.Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247));
             _trimVideoDuration = 0;

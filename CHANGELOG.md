@@ -3,6 +3,8 @@
 ## v2.2.5 - 2026-12-22
 
 - Added a setting to choose where temporary recording files are stored, with a fallback to the system temporary folder if the selected location is unavailable.
+- Changed the default auto-scroll speed to 75 pixels per second.
+- Changed auto-scroll input from mouse-wheel events to upward touch-drag scrolling in 600 px segments, reset without an intentional pause.
 
 ## v2.2.4 - 2026-12-22
 

@@ -1,6 +1,8 @@
 using CefSharp;
+using CefSharp.Enums;
 using CefSharp.Handler;
 using CefSharp.OffScreen;
+using CefSharp.Structs;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -42,9 +44,14 @@ internal sealed class CefHtmlSurface : IDisposable
     private readonly ChromiumWebBrowser _browser;
     private readonly ObsLocalFileHandler _localFileHandler = new();
     private readonly NavigationGuardState _navigationGuard = new();
-    private readonly DispatcherTimer _autoScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
-    private double _autoScrollWheelRemainder;
-    private double _autoScrollSpeed = 85;
+    private readonly DispatcherTimer _autoScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    private double _autoScrollSpeed = 75;
+    private long _autoScrollStartedAt;
+    private bool _autoScrollTouchActive;
+    private float _autoScrollTouchY;
+    private long _autoScrollTouchCycle = -1;
+    private const float AutoScrollTouchStartY = ViewportHeight - 90;
+    private const double AutoScrollTouchSegmentDistance = 600;
     public event Action<SharedVideoFrame>? FramePainted;
     public event Action<string, string>? NavigationBlocked;
 
@@ -259,22 +266,69 @@ internal sealed class CefHtmlSurface : IDisposable
     public void SetAutoScroll(bool enabled, double pixelsPerSecond)
     {
         _autoScrollSpeed = Math.Clamp(pixelsPerSecond, 20, 600);
-        _autoScrollWheelRemainder = 0;
-        if (enabled && _browser.IsBrowserInitialized) _autoScrollTimer.Start();
-        else _autoScrollTimer.Stop();
+        if (enabled && _browser.IsBrowserInitialized)
+        {
+            _autoScrollStartedAt = Stopwatch.GetTimestamp();
+            _autoScrollTouchActive = false;
+            _autoScrollTouchCycle = -1;
+            _autoScrollTouchY = AutoScrollTouchStartY;
+            _autoScrollTimer.Start();
+            return;
+        }
+
+        _autoScrollTimer.Stop();
+        ReleaseAutoScrollTouch();
     }
 
     private void AutoScrollTimer_Tick(object? sender, EventArgs e)
     {
         if (!_browser.IsBrowserInitialized) return;
 
-        // CEF's Windows wheel input uses 120 units per notch; Chromium maps that
-        // to roughly 100 CSS pixels. Accumulate fractional units for smooth speed.
-        _autoScrollWheelRemainder += _autoScrollSpeed * 120d / 100d * _autoScrollTimer.Interval.TotalSeconds;
-        var delta = (int)_autoScrollWheelRemainder;
-        if (delta == 0) return;
-        _autoScrollWheelRemainder -= delta;
-        SendMouseWheel(ViewportWidth / 2, ViewportHeight / 2, -delta, CefEventFlags.None);
+        var elapsedSeconds = (Stopwatch.GetTimestamp() - _autoScrollStartedAt) / (double)Stopwatch.Frequency;
+        var cycleSeconds = AutoScrollTouchSegmentDistance / _autoScrollSpeed;
+        var cycle = (long)(elapsedSeconds / cycleSeconds);
+        var phaseSeconds = elapsedSeconds % cycleSeconds;
+        if (_autoScrollTouchActive && cycle != _autoScrollTouchCycle)
+        {
+            _autoScrollTouchY = (float)(AutoScrollTouchStartY - AutoScrollTouchSegmentDistance);
+            SendAutoScrollTouchEvent(TouchEventType.Released, _autoScrollTouchY);
+            _autoScrollTouchActive = false;
+        }
+
+        if (!_autoScrollTouchActive)
+        {
+            SendAutoScrollTouchEvent(TouchEventType.Pressed, AutoScrollTouchStartY);
+            _autoScrollTouchActive = true;
+            _autoScrollTouchCycle = cycle;
+        }
+
+        var y = (float)(AutoScrollTouchStartY - _autoScrollSpeed * phaseSeconds);
+        if (Math.Abs(y - _autoScrollTouchY) >= 0.5f)
+        {
+            _autoScrollTouchY = y;
+            SendAutoScrollTouchEvent(TouchEventType.Moved, y);
+        }
+    }
+
+    private void ReleaseAutoScrollTouch()
+    {
+        if (!_autoScrollTouchActive || !_browser.IsBrowserInitialized) return;
+        _autoScrollTouchActive = false;
+        SendAutoScrollTouchEvent(TouchEventType.Released, _autoScrollTouchY);
+    }
+
+    private void SendAutoScrollTouchEvent(TouchEventType type, float y)
+    {
+        _browser.GetBrowser().GetHost().SendTouchEvent(new TouchEvent
+        {
+            Id = 0,
+            X = ViewportWidth / 2f,
+            Y = y,
+            PointerType = PointerType.Touch,
+            Type = type,
+            Pressure = type == TouchEventType.Released ? 0 : 0.5f,
+            Modifiers = CefEventFlags.None
+        });
     }
 
     public async Task PausePageAsync()
@@ -416,6 +470,7 @@ internal sealed class CefHtmlSurface : IDisposable
     {
         _autoScrollTimer.Stop();
         _autoScrollTimer.Tick -= AutoScrollTimer_Tick;
+        ReleaseAutoScrollTouch();
         _browser.Paint -= OnPaint;
         _browser.Dispose();
         foreach (var previewPath in _temporaryVideoPreviewHtmlPaths.ToArray())
