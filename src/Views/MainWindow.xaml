@@ -47,6 +47,7 @@
       </MenuItem>
       <MenuItem Header="_Settings">
         <MenuItem Header="Default folder for new HTMLs..." Click="ChooseDefaultVideoSaveFolder_Click" />
+        <MenuItem Header="Temporary recording files folder..." Click="ChooseTemporaryRecordingFolder_Click" />
         <MenuItem Header="Local HTML loading">
           <MenuItem x:Name="LocalHtmlFileMenuItem" Header="File URL (default)" IsCheckable="True"
                     Click="LocalHtmlFileMode_Click" />

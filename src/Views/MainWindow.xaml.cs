@@ -720,6 +720,27 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ChooseTemporaryRecordingFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var currentFolder = RecordingTempStorage.PreferredRoot;
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Choose where temporary recording files are stored",
+            InitialDirectory = Directory.Exists(currentFolder) ? currentFolder : Path.GetTempPath()
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        try
+        {
+            RecordingTempStorage.SavePreference(dialog.FolderName);
+            ShowToast($"Temporary recording files will be stored in {dialog.FolderName}.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            ShowToast($"Could not save the temporary recording folder setting: {ex.Message}", warning: true);
+        }
+    }
+
     private static bool GetUseAbsoluteHtmlHandler()
     {
         try

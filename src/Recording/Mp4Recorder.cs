@@ -95,8 +95,7 @@ internal sealed class Mp4Recorder : IDisposable
             throw new ArgumentException("The initial browser frame is smaller than the 1080×1920 capture surface.", nameof(firstFrame));
 
         const int encoderQuality = DefaultEncoderQuality;
-        var workDir = Path.Combine(Path.GetTempPath(), "PlayableRecorder", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(workDir);
+        var workDir = RecordingTempStorage.CreateWorkingDirectory();
         var audioPath = Path.Combine(workDir, "audio.wav");
         var outputPath = Path.Combine(workDir, "recording.mp4");
         var encodedVideoPath = Path.Combine(workDir, "video.h264");
