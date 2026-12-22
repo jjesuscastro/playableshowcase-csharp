@@ -5,7 +5,7 @@
     <AssemblyName>PlayableShowcase</AssemblyName>
     <AssemblyTitle>Playable Showcase</AssemblyTitle>
     <Product>Playable Showcase</Product>
-    <Version>2.2.3</Version>
+    <Version>2.2.4</Version>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
