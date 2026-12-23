@@ -50,8 +50,8 @@ internal sealed class CefHtmlSurface : IDisposable
     private bool _autoScrollTouchActive;
     private float _autoScrollTouchY;
     private long _autoScrollTouchCycle = -1;
-    private const float AutoScrollTouchStartY = ViewportHeight - 120;
-    private const double AutoScrollTouchSegmentDistance = 400;
+    private const float AutoScrollTouchStartY = ViewportHeight / 2f;
+    private const double AutoScrollTouchSegmentDistance = 300;
     public event Action<SharedVideoFrame>? FramePainted;
     public event Action<string, string>? NavigationBlocked;
 
