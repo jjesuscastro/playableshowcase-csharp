@@ -28,6 +28,16 @@ jobs:
             throw "Release tag v$tagVersion does not match project version $version."
           }
 
+      - name: Configure Dropbox app key
+        shell: pwsh
+        env:
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DROPBOX_APP_KEY)) {
+            throw 'The DROPBOX_APP_KEY GitHub Actions secret is missing or unavailable.'
+          }
+          Set-Content -LiteralPath .env -Value "DROPBOX_APP_KEY=$env:DROPBOX_APP_KEY" -NoNewline -Encoding ASCII
+
       - name: Build portable package
         shell: pwsh
         run: .\scripts\publish.ps1 -CreateArchive
