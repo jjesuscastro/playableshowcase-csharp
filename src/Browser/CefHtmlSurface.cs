@@ -45,13 +45,13 @@ internal sealed class CefHtmlSurface : IDisposable
     private readonly ObsLocalFileHandler _localFileHandler = new();
     private readonly NavigationGuardState _navigationGuard = new();
     private readonly DispatcherTimer _autoScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
-    private double _autoScrollSpeed = 75;
+    private double _autoScrollSpeed = 70;
     private long _autoScrollStartedAt;
     private bool _autoScrollTouchActive;
     private float _autoScrollTouchY;
     private long _autoScrollTouchCycle = -1;
-    private const float AutoScrollTouchStartY = ViewportHeight - 90;
-    private const double AutoScrollTouchSegmentDistance = 600;
+    private const float AutoScrollTouchStartY = ViewportHeight - 120;
+    private const double AutoScrollTouchSegmentDistance = 400;
     public event Action<SharedVideoFrame>? FramePainted;
     public event Action<string, string>? NavigationBlocked;
 

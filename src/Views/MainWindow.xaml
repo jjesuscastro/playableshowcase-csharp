@@ -145,7 +145,7 @@
           </Viewbox>
           <Button x:Name="AutoScrollButton" Grid.Row="1" Content="Auto scroll" Click="AutoScroll_Click"
                   Padding="8,3" FontSize="9" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,2,0"
-                  ToolTip="Upward touch-drag scrolling at 75 px/s; resets every 600 px" />
+                  ToolTip="Upward touch-drag scrolling at 70 px/s; resets every 400 px" />
           <StackPanel x:Name="VideoTrimPanel" Grid.Row="2" Visibility="Collapsed" Margin="2,8,2,0">
             <DockPanel Margin="0,0,0,2">
               <TextBlock Text="TRIM RANGE" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />

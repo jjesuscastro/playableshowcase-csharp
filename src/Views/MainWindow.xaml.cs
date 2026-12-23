@@ -278,6 +278,9 @@ public partial class MainWindow : Window
             // Mobile browsers hide scrollbar chrome; CEF's desktop default makes
             // 100vw/100vh playables show artificial scrollbars in the phone preview.
             cefSettings.CefCommandLineArgs["hide-scrollbars"] = "1";
+            // Let touch-driven playables register their touch handlers even when
+            // the host machine does not have a physical touchscreen.
+            cefSettings.CefCommandLineArgs["touch-events"] = "enabled";
             cefSettings.EnableAudio();
 #if CEF_SINGLE_FILE
             if (!Cef.Initialize(cefSettings, performDependencyCheck: false))
@@ -350,7 +353,7 @@ public partial class MainWindow : Window
         AutoScrollButton.Foreground = _autoScrollEnabled
             ? (Brush)FindResource("AccentBrush")
             : new SolidColorBrush(Color.FromRgb(242, 243, 247));
-        _surface?.SetAutoScroll(_autoScrollEnabled, 75);
+        _surface?.SetAutoScroll(_autoScrollEnabled, 70);
     }
 
     private void ResetAutoScroll()
@@ -358,7 +361,7 @@ public partial class MainWindow : Window
         _autoScrollEnabled = false;
         AutoScrollButton.Content = _trimVideoPath is null ? "Auto scroll" : "Trim Video";
         AutoScrollButton.Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247));
-        _surface?.SetAutoScroll(false, 75);
+        _surface?.SetAutoScroll(false, 70);
     }
 
     private void SetBusy(string? message)
@@ -1558,7 +1561,7 @@ public partial class MainWindow : Window
             await _surface.LoadVideoPreviewAsync(videoPath);
             _trimVideoPath = Path.GetFullPath(videoPath);
             _autoScrollEnabled = false;
-            _surface.SetAutoScroll(false, 75);
+            _surface.SetAutoScroll(false, 70);
             AutoScrollButton.Content = "Trim Video";
             AutoScrollButton.Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247));
             _trimVideoDuration = 0;
