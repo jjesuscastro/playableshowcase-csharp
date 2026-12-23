@@ -75,7 +75,6 @@ public partial class MainWindow : Window
     private object? _timestampCopyFeedbackOriginalContent;
     private bool _loadingAudioOutputs;
     private bool _previewPointerCaptured;
-    private bool _previewTouchActive;
     private bool _autoScrollEnabled;
     private MouseButtonType _previewCapturedButton;
     private CefHtmlSurface? _surface;
@@ -93,6 +92,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<HtmlChecklistItem> _checklist = [];
     private HtmlChecklistItem? _recordingChecklistItem;
     private bool _loadingChecklistItem;
+    private bool _previewUsesTouchInput;
+    private bool _previewCapturedAsTouch;
     private bool _isApplyingSession;
     private bool _hasUnsavedSessionChanges;
     private bool _checkingForUpdates;
@@ -2158,13 +2159,15 @@ public partial class MainWindow : Window
     {
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
         var modifiers = GetModifiers();
+        if (_previewCapturedAsTouch)
+        {
+            _surface?.SendPreviewTouch(CefSharp.Enums.TouchEventType.Moved, x, y);
+            return;
+        }
         if (e.LeftButton == MouseButtonState.Pressed) modifiers |= CefEventFlags.LeftMouseButton;
         if (e.MiddleButton == MouseButtonState.Pressed) modifiers |= CefEventFlags.MiddleMouseButton;
         if (e.RightButton == MouseButtonState.Pressed) modifiers |= CefEventFlags.RightMouseButton;
-        if (_previewTouchActive)
-            _surface?.SendPreviewTouch(CefSharp.Enums.TouchEventType.Moved, x, y);
-        else
-            _surface?.SendMouseMove(x, y, modifiers);
+        _surface?.SendMouseMove(x, y, modifiers);
     }
 
     private void BrowserPreview_MouseLeave(object sender, MouseEventArgs e)
@@ -2179,11 +2182,9 @@ public partial class MainWindow : Window
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
         _previewCapturedButton = ToCefButton(e.ChangedButton);
         _previewPointerCaptured = Mouse.Capture(BrowserPreview, CaptureMode.Element);
-        if (e.ChangedButton == MouseButton.Left)
-        {
-            _previewTouchActive = true;
+        _previewCapturedAsTouch = _previewUsesTouchInput && e.ChangedButton == MouseButton.Left;
+        if (_previewCapturedAsTouch)
             _surface?.SendPreviewTouch(CefSharp.Enums.TouchEventType.Pressed, x, y);
-        }
         else
             _surface?.SendMouseButton(x, y, _previewCapturedButton, released: false, clickCount: 1, GetModifiers());
         e.Handled = true;
@@ -2192,13 +2193,11 @@ public partial class MainWindow : Window
     private void BrowserPreview_MouseUp(object sender, MouseButtonEventArgs e)
     {
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
-        if (e.ChangedButton == MouseButton.Left && _previewTouchActive)
-        {
+        if (_previewCapturedAsTouch)
             _surface?.SendPreviewTouch(CefSharp.Enums.TouchEventType.Released, x, y);
-            _previewTouchActive = false;
-        }
         else
             _surface?.SendMouseButton(x, y, ToCefButton(e.ChangedButton), released: true, clickCount: 1, GetModifiers());
+        _previewCapturedAsTouch = false;
         _previewPointerCaptured = false;
         if (Mouse.Captured == BrowserPreview) Mouse.Capture(null);
         e.Handled = true;
@@ -2209,13 +2208,16 @@ public partial class MainWindow : Window
         if (!_previewPointerCaptured) return;
         _previewPointerCaptured = false;
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
-        if (_previewTouchActive)
-        {
+        if (_previewCapturedAsTouch)
             _surface?.SendPreviewTouch(CefSharp.Enums.TouchEventType.Released, x, y);
-            _previewTouchActive = false;
-        }
         else
             _surface?.SendMouseButton(x, y, _previewCapturedButton, released: true, clickCount: 1, GetModifiers());
+        _previewCapturedAsTouch = false;
+    }
+
+    private void PreviewInputMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _previewUsesTouchInput = PreviewInputModeCombo.SelectedIndex == 1;
     }
 
     private void BrowserPreview_MouseWheel(object sender, MouseWheelEventArgs e)
