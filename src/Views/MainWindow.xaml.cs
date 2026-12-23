@@ -25,6 +25,7 @@ public partial class MainWindow : Window
 {
     private readonly DropboxLinkService _dropboxLinkService = new();
     private readonly Dictionary<HtmlChecklistItem, CancellationTokenSource> _dropboxLinkSyncs = [];
+    private const string OpenReleasePageAction = "open-release-page";
     private const uint MapVirtualKeyToScanCode = 0;
     private const int WmGetMinMaxInfo = 0x0024;
     private const uint MonitorDefaultToNearest = 2;
@@ -196,7 +197,7 @@ public partial class MainWindow : Window
 
             var updateError = UpdateService.ConsumeUpdateError();
             if (updateError is not null)
-                ShowToast($"The update failed and the previous version was restored. {updateError}", warning: true, durationSeconds: 0);
+                ShowUpdateFailureToast($"The update failed and the previous version was restored. {updateError}");
 
             _automaticUpdateCheckTimer.Start();
             if (updateError is null) _ = CheckForUpdatesAsync(manual: false);
@@ -509,6 +510,14 @@ public partial class MainWindow : Window
         AppToastActionButton.Tag = details;
     }
 
+    private void ShowUpdateFailureToast(string message)
+    {
+        ShowToast(message, warning: true, durationSeconds: 0);
+        AppToastActionButton.Content = "Open Releases";
+        AppToastActionButton.ToolTip = "Open GitHub Releases to download the latest version manually";
+        AppToastActionButton.Tag = OpenReleasePageAction;
+    }
+
     private void ShowErrorDialog(Exception error, string title)
     {
         var details = error.ToString();
@@ -586,6 +595,13 @@ public partial class MainWindow : Window
 
     private void ToastAction_Click(object sender, RoutedEventArgs e)
     {
+        if (string.Equals(AppToastActionButton.Tag as string, OpenReleasePageAction, StringComparison.Ordinal))
+        {
+            try { Process.Start(new ProcessStartInfo(UpdateService.ReleasePageUrl) { UseShellExecute = true }); }
+            catch (Exception ex) { AppToastText.Text = $"Could not open GitHub Releases. {ex.Message}"; }
+            return;
+        }
+
         if (AppToastActionButton.Tag is string copyText)
         {
             try
@@ -1091,7 +1107,7 @@ public partial class MainWindow : Window
         {
             FooterLabel.Text = "Update check failed";
             if (manual || downloadAccepted)
-                ShowToast($"Update failed while {updateStage}: {ex.Message}", warning: true, durationSeconds: 0);
+                ShowUpdateFailureToast($"Update failed while {updateStage}: {ex.Message}");
         }
         finally
         {

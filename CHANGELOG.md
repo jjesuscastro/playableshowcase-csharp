@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.0.0 - 2026-12-24
+
+- Added Dropbox connection and a folder scan that detects Dropbox sync roots, including team folders.
+- Added automatic Dropbox folder-link creation for saved videos. The app locates uploads by filename, size, and content hash, then caches confirmed local-folder mappings per Dropbox account.
+- Added per-HTML Dropbox sync status and link copying, plus an offer to sync previously saved videos after connecting Dropbox.
+- Added an **Open Releases** action when an update download or installation fails, so users can manually download the release.
+
 ## v2.2.5 - 2026-12-22
 
 - Added a setting to choose where temporary recording files are stored, with a fallback to the system temporary folder if the selected location is unavailable.
