@@ -24,4 +24,5 @@ public sealed class RecordingSessionItem
     public string? GameName { get; set; }
     public string? Comment { get; set; }
     public List<string> SavedVideoPaths { get; set; } = [];
+    public string? DropboxFolderLink { get; set; }
 }

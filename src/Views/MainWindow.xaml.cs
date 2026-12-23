@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using CefSharp;
 using CefSharp.OffScreen;
 using System.IO;
@@ -23,6 +23,8 @@ namespace PlayableRecorder;
 
 public partial class MainWindow : Window
 {
+    private readonly DropboxLinkService _dropboxLinkService = new();
+    private readonly Dictionary<HtmlChecklistItem, CancellationTokenSource> _dropboxLinkSyncs = [];
     private const uint MapVirtualKeyToScanCode = 0;
     private const int WmGetMinMaxInfo = 0x0024;
     private const uint MonitorDefaultToNearest = 2;
@@ -122,6 +124,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        UpdateDropboxMenuItem();
         SourceInitialized += MainWindow_SourceInitialized;
         _timestampCopyFeedbackTimer.Tick += (_, _) => RestoreTimestampCopyFeedback();
         _automaticUpdateCheckTimer.Tick += async (_, _) => await CheckForUpdatesAsync(manual: false);
@@ -725,6 +728,157 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void ConnectDropbox_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            SetBusy(_dropboxLinkService.IsConnected ? "Reconnecting to Dropbox..." : "Connecting to Dropbox...");
+            var connected = await _dropboxLinkService.ConnectAsync(this);
+            UpdateDropboxMenuItem();
+            if (connected)
+            {
+                ShowToast("Dropbox connected. Folder links will copy when videos finish syncing.");
+                OfferPendingDropboxLinkSyncs();
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowErrorDialog(ex, "Unable to connect Dropbox");
+        }
+        finally { SetBusy(null); }
+    }
+
+    private void ScanDropboxFolders_Click(object sender, RoutedEventArgs e)
+    {
+        var workspaces = _dropboxLinkService.ScanDropboxFolders();
+        if (workspaces.Count == 0)
+        {
+            var locations = string.Join(Environment.NewLine,
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Dropbox", "info.json"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Dropbox", "info.json"));
+            MessageBox.Show(this,
+                "No Dropbox folders were detected for this Windows account. Dropbox folder metadata was not found or did not contain an existing folder.\n\n" +
+                "Checked Dropbox metadata under these locations:\n" + locations,
+                "Dropbox folder scan", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var details = string.Join(Environment.NewLine + Environment.NewLine, workspaces.Select(workspace =>
+            $"{GetDropboxWorkspaceName(workspace.AccountType)}\n{workspace.LocalPath}"));
+        MessageBox.Show(this,
+            $"Detected {workspaces.Count} Dropbox folder{(workspaces.Count == 1 ? "" : "s")} for this Windows account:\n\n{details}",
+            "Dropbox folder scan", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private static string GetDropboxWorkspaceName(string accountType) => accountType.ToLowerInvariant() switch
+    {
+        "personal" => "Personal Dropbox",
+        "business" => "Business Dropbox",
+        _ => $"Dropbox ({accountType})"
+    };
+
+    private void DisconnectDropbox_Click(object sender, RoutedEventArgs e)
+    {
+        _dropboxLinkService.Disconnect();
+        UpdateDropboxMenuItem();
+        ShowToast("Dropbox disconnected.");
+    }
+
+    private void OfferPendingDropboxLinkSyncs()
+    {
+        var pending = _checklist
+            .Where(item => !item.DropboxLinkReady)
+            .Select(item => new
+            {
+                Item = item,
+                Paths = item.SavedVideoPaths
+                    .Where(path => File.Exists(path) && _dropboxLinkService.IsDropboxPath(path))
+                    .ToArray()
+            })
+            .Where(entry => entry.Paths.Length > 0)
+            .ToArray();
+        var fileCount = pending.Sum(entry => entry.Paths.Length);
+        if (fileCount == 0) return;
+
+        var answer = MessageBox.Show(this,
+            $"{fileCount} saved Dropbox video(s) don't have a ready folder link. Sync them now?",
+            "Sync Dropbox saves", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return;
+        foreach (var entry in pending)
+            StartDropboxFolderLinkSync(entry.Paths, entry.Item);
+    }
+
+    private void UpdateDropboxMenuItem()
+    {
+        if (ConnectDropboxMenuItem is not null)
+            ConnectDropboxMenuItem.Header = _dropboxLinkService.IsConnected ? "Reconnect Dropbox..." : "Connect Dropbox...";
+        if (DisconnectDropboxMenuItem is not null)
+            DisconnectDropboxMenuItem.Visibility = _dropboxLinkService.IsConnected ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void StartDropboxFolderLinkSync(string localVideoPath, HtmlChecklistItem? item)
+        => StartDropboxFolderLinkSync([localVideoPath], item);
+
+    private void StartDropboxFolderLinkSync(IReadOnlyList<string> localVideoPaths, HtmlChecklistItem? item)
+    {
+        if (localVideoPaths.Count == 0) return;
+        if (!_dropboxLinkService.IsConnected)
+        {
+            item?.SetDropboxSyncFailed();
+            if (item is not null) MarkSessionChanged();
+            ShowToast("Video saved in Dropbox. Connect Dropbox from the Dropbox menu, then save again to copy its folder link.");
+            return;
+        }
+
+        if (item is not null)
+        {
+            if (_dropboxLinkSyncs.TryGetValue(item, out var previous)) previous.Cancel();
+            item.SetDropboxSyncing();
+            MarkSessionChanged();
+        }
+
+        var cancellation = new CancellationTokenSource();
+        if (item is not null) _dropboxLinkSyncs[item] = cancellation;
+        _ = CompleteDropboxFolderLinkSyncAsync(localVideoPaths, item, cancellation);
+    }
+
+    private async Task CompleteDropboxFolderLinkSyncAsync(IReadOnlyList<string> localVideoPaths, HtmlChecklistItem? item,
+        CancellationTokenSource cancellation)
+    {
+        try
+        {
+            string? link = null;
+            foreach (var localVideoPath in localVideoPaths)
+                link = await _dropboxLinkService.CreateOrGetFolderLinkAsync(localVideoPath, null, cancellation.Token);
+            if (link is null) throw new InvalidOperationException("The saved video is no longer inside a detected Dropbox folder.");
+            if (item is not null && !IsCurrentDropboxSync(item, cancellation)) return;
+
+            item?.SetDropboxFolderLink(link);
+            if (item is not null) MarkSessionChanged();
+            Clipboard.SetText(link);
+            FooterLabel.Text = "Dropbox containing-folder link copied to clipboard";
+            ShowToast("Dropbox folder link is ready and copied to the clipboard.");
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (item is null || IsCurrentDropboxSync(item, cancellation))
+            {
+                item?.SetDropboxSyncFailed();
+                if (item is not null) MarkSessionChanged();
+                ShowToast("Video saved, but Dropbox link is not ready: " + ex.Message);
+            }
+        }
+        finally
+        {
+            if (item is not null && IsCurrentDropboxSync(item, cancellation)) _dropboxLinkSyncs.Remove(item);
+            cancellation.Dispose();
+        }
+    }
+
+    private bool IsCurrentDropboxSync(HtmlChecklistItem item, CancellationTokenSource cancellation) =>
+        _dropboxLinkSyncs.TryGetValue(item, out var current) && ReferenceEquals(current, cancellation);
+
     private void ChooseTemporaryRecordingFolder_Click(object sender, RoutedEventArgs e)
     {
         var currentFolder = RecordingTempStorage.PreferredRoot;
@@ -890,7 +1044,7 @@ public partial class MainWindow : Window
             var progress = new Progress<UpdateProgress>(value =>
             {
                 if (IsLoaded && _updateDownloadCancellation?.IsCancellationRequested != true)
-                    FooterLabel.Text = $"Downloading update v{release.Version} · {value.Percent}%";
+                    FooterLabel.Text = $"Downloading update v{release.Version} Â· {value.Percent}%";
             });
             string stagedPackage;
             using (var cancellation = new CancellationTokenSource())
@@ -1034,9 +1188,13 @@ public partial class MainWindow : Window
         if (_skipCloseConfirmation)
         {
             _skipCloseConfirmation = false;
+            foreach (var sync in _dropboxLinkSyncs.Values) sync.Cancel();
             return;
         }
-        e.Cancel = !ConfirmSessionCanClose();
+        var allowClose = ConfirmSessionCanClose();
+        e.Cancel = !allowClose;
+        if (allowClose)
+            foreach (var sync in _dropboxLinkSyncs.Values) sync.Cancel();
     }
 
     private void RepeatTutorial_Click(object sender, RoutedEventArgs e) => ShowTutorial();
@@ -1119,7 +1277,7 @@ public partial class MainWindow : Window
             _hasRecoverySnapshot = false;
             _hasUnsavedSessionChanges = false;
             UpdateSessionStateLabel();
-            FooterLabel.Text = $"Session saved · {path}";
+            FooterLabel.Text = $"Session saved Â· {path}";
         }
         catch (Exception ex)
         {
@@ -1158,8 +1316,8 @@ public partial class MainWindow : Window
         UpdateSessionStateLabel();
         var missingFiles = _checklist.Count(item => !File.Exists(item.Path));
         FooterLabel.Text = missingFiles == 0
-            ? $"Session loaded · {_checklist.Count} HTMLs"
-            : $"Session loaded · {missingFiles} HTML file(s) not found";
+            ? $"Session loaded Â· {_checklist.Count} HTMLs"
+            : $"Session loaded Â· {missingFiles} HTML file(s) not found";
     }
 
     private static async Task<RecordingSession> ReadSessionAsync(string path)
@@ -1182,12 +1340,12 @@ public partial class MainWindow : Window
             await ApplySessionAsync(session, RecoverySessionPath, recoverySession: true);
             _hasRecoverySnapshot = true;
             UpdateSessionStateLabel();
-            FooterLabel.Text = $"Temporary session restored · {_checklist.Count} HTMLs";
+            FooterLabel.Text = $"Temporary session restored Â· {_checklist.Count} HTMLs";
         }
         catch (Exception ex)
         {
             LogApplicationException("Restoring temporary session", ex);
-            FooterLabel.Text = $"Temporary session could not be restored · {ex.Message}";
+            FooterLabel.Text = $"Temporary session could not be restored Â· {ex.Message}";
         }
     }
 
@@ -1205,7 +1363,7 @@ public partial class MainWindow : Window
                 item.RestoreState(savedItem.TaskStartedAt, savedItem.TaskEndedAt, savedItem.IsCompleted,
                     savedItem.RecordedFilePath, savedItem.SavedVideoCount, savedItem.VideoSaveFolderPath,
                     savedItem.GameName ?? (string.Equals(savedItem.Path, session.SelectedHtmlPath, StringComparison.OrdinalIgnoreCase)
-                        ? session.GameName : null), savedItem.Comment, savedItem.SavedVideoPaths);
+                        ? session.GameName : null), savedItem.Comment, savedItem.SavedVideoPaths, savedItem.DropboxFolderLink);
                 _checklist.Add(item);
             }
 
@@ -1258,8 +1416,8 @@ public partial class MainWindow : Window
         {
             var missingFiles = _checklist.Count(item => !File.Exists(item.Path));
             FooterLabel.Text = missingFiles == 0
-                ? $"Session loaded · {_checklist.Count} HTMLs"
-                : $"Session loaded · {missingFiles} HTML file(s) not found";
+                ? $"Session loaded Â· {_checklist.Count} HTMLs"
+                : $"Session loaded Â· {missingFiles} HTML file(s) not found";
         }
     }
 
@@ -1318,7 +1476,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LogApplicationException("Starting new session", ex);
-            FooterLabel.Text = $"New session · playable reset failed · {ex.Message}";
+            FooterLabel.Text = $"New session Â· playable reset failed Â· {ex.Message}";
         }
         finally
         {
@@ -1347,7 +1505,8 @@ public partial class MainWindow : Window
                 VideoSaveFolderPath = item.VideoSaveFolderPath,
                 GameName = item.GameName,
                 Comment = item.Comment,
-                SavedVideoPaths = item.SavedVideoPaths.ToList()
+                SavedVideoPaths = item.SavedVideoPaths.ToList(),
+                DropboxFolderLink = item.DropboxFolderLink
             }).ToList()
         };
 
@@ -1390,7 +1549,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            FooterLabel.Text = $"Session autosave failed · {ex.Message}";
+            FooterLabel.Text = $"Session autosave failed Â· {ex.Message}";
         }
     }
 
@@ -1406,7 +1565,7 @@ public partial class MainWindow : Window
         if (ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
         Clipboard.SetText($"{FormatTaskTimestamp(item.TaskStartedAt)}\t{FormatTaskTimestamp(item.TaskEndedAt)}");
         ShowTimestampCopied(CopyTimestampsButton);
-        FooterLabel.Text = $"Copied timestamps · {item.DisplayName}";
+        FooterLabel.Text = $"Copied timestamps Â· {item.DisplayName}";
     }
 
     private void HtmlComment_TextChanged(object sender, TextChangedEventArgs e)
@@ -1430,9 +1589,12 @@ public partial class MainWindow : Window
         copyComments.Click += CopyComments_Click;
         var copyVideoCount = new MenuItem { Header = "Copy video count" };
         copyVideoCount.Click += CopyVideoCount_Click;
+        var copyLinks = new MenuItem { Header = "Copy links" };
+        copyLinks.Click += CopyLinks_Click;
         menu.Items.Add(copyTimestamps);
         menu.Items.Add(copyComments);
         menu.Items.Add(copyVideoCount);
+        menu.Items.Add(copyLinks);
         menu.IsOpen = true;
     }
 
@@ -1469,6 +1631,17 @@ public partial class MainWindow : Window
         FooterLabel.Text = "Video counts copied";
     }
 
+    private void CopyLinks_Click(object sender, RoutedEventArgs e)
+    {
+        var rows = ChecklistList.Items.Cast<HtmlChecklistItem>()
+            .Select(item => item.DropboxFolderLink ?? string.Empty)
+            .ToArray();
+        if (rows.Length == 0) return;
+        Clipboard.SetText(string.Join(Environment.NewLine, rows));
+        ShowTimestampCopied(CopySheetsInformationButton);
+        FooterLabel.Text = "Dropbox folder links copied";
+    }
+
     private void ShowTimestampCopied(Button button)
     {
         RestoreTimestampCopyFeedback();
@@ -1499,7 +1672,7 @@ public partial class MainWindow : Window
             item.SetTaskTimestamps(dialog.StartedAt, dialog.EndedAt);
             UpdateTaskStartAvailability();
             MarkSessionChanged();
-            FooterLabel.Text = $"Updated timestamps · {item.DisplayName}";
+            FooterLabel.Text = $"Updated timestamps Â· {item.DisplayName}";
         }
         catch (Exception ex)
         {
@@ -1533,7 +1706,7 @@ public partial class MainWindow : Window
             SetBusy("Loading preview...");
             await _surface.LoadFileAsync(item.Path, _useAbsoluteHtmlHandler);
             _sourcePath = item.Path;
-            FooterLabel.Text = $"Loaded · {_sourcePath}";
+            FooterLabel.Text = $"Loaded Â· {_sourcePath}";
             previewLoaded = true;
         }
         catch (Exception ex)
@@ -1641,7 +1814,7 @@ public partial class MainWindow : Window
     }
 
     private void UpdateTrimRangeLabel() => TrimRangeLabel.Text =
-        $"{FormatTrimTime(_trimStart)} – {FormatTrimTime(_trimEnd)}";
+        $"{FormatTrimTime(_trimStart)} â€“ {FormatTrimTime(_trimEnd)}";
 
     private static string FormatTrimTime(double seconds) => TimeSpan.FromSeconds(Math.Max(0, seconds)).ToString(@"mm\:ss\.f");
 
@@ -1704,7 +1877,7 @@ public partial class MainWindow : Window
             await _surface.UnloadVideoPreviewAsync();
             await MoveTrimmedFileWithRetryAsync(temporaryPath, destinationPath);
             await ShowSavedVideoPreviewAsync(destinationPath);
-            FooterLabel.Text = $"Trimmed and saved · {destinationPath}";
+            FooterLabel.Text = $"Trimmed and saved Â· {destinationPath}";
         }
         catch (Exception ex)
         {
@@ -1819,7 +1992,7 @@ public partial class MainWindow : Window
         };
         foreach (var link in _redirectLinks)
         {
-            var item = new MenuItem { Header = $"{link.Host} · {link.Url}", ToolTip = link.Url, Tag = link.Url };
+            var item = new MenuItem { Header = $"{link.Host} Â· {link.Url}", ToolTip = link.Url, Tag = link.Url };
             item.Click += (_, _) => OpenRedirectUrl((string)item.Tag);
             menu.Items.Add(item);
         }
@@ -1956,7 +2129,7 @@ public partial class MainWindow : Window
                 RecordingTimerLabel.Text = FormatRecordingDuration(_recorder.Elapsed);
                 RecordingTimerLabel.Visibility = Visibility.Visible;
                 _recordingTimer.Start();
-                FooterLabel.Text = $"Recording · {fps} fps · quality {_recorder.EncoderQuality} · native 1080 X 1920 · " +
+                FooterLabel.Text = $"Recording Â· {fps} fps Â· quality {_recorder.EncoderQuality} Â· native 1080 X 1920 Â· " +
                     (_recorder.UsesHardwareEncoding ? "hardware encoder" : "software encoder");
                 SetBusy(null);
             }
@@ -1990,7 +2163,7 @@ public partial class MainWindow : Window
         {
             SetBusy("Finalizing MP4...");
             if (_surface is not null) await _surface.PausePageAsync();
-            FooterLabel.Text = $"Recording finished · {FormatRecordingDuration(recordingDuration)} · preparing MP4";
+            FooterLabel.Text = $"Recording finished Â· {FormatRecordingDuration(recordingDuration)} Â· preparing MP4";
             var completedFile = await _recorder.StopAsync();
             WriteRecordingPerformanceReport(recordingDuration);
             performanceReported = true;
@@ -2052,11 +2225,13 @@ public partial class MainWindow : Window
                 UpdateChecklistProgress();
             }
             await ShowSavedVideoPreviewAsync(destination);
-            FooterLabel.Text = $"Saved · {FormatRecordingDuration(recordingDuration)} · {destination}";
+            FooterLabel.Text = $"Saved Â· {FormatRecordingDuration(recordingDuration)} Â· {destination}";
+            if (_dropboxLinkService.IsDropboxPath(destination))
+                StartDropboxFolderLinkSync(destination, _recordingChecklistItem);
         }
         catch (Exception ex)
         {
-            FooterLabel.Text = $"Recording failed · {FormatRecordingDuration(recordingDuration)}";
+            FooterLabel.Text = $"Recording failed Â· {FormatRecordingDuration(recordingDuration)}";
             ShowErrorDialog(ex, "Unable to finish recording");
         }
         finally
@@ -2474,7 +2649,7 @@ public partial class MainWindow : Window
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 30% 20%,#5939b9,#17131f 60%);font:16px system-ui;color:white}.card{text-align:center;padding:32px}button{border:0;border-radius:999px;background:#fff;color:#35246f;padding:14px 24px;margin:6px;font-weight:700;font-size:16px}small{display:block;color:#c9bdf5;margin-top:20px}</style>
         <script>function playTestTone(){const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();g.gain.value=.12;o.frequency.value=440;o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+2.5);setTimeout(()=>c.close(),2800)}</script></head>
-        <body><div class="card"><h1>Make it move.</h1><button onclick="this.textContent='Nice!'">Try an interaction</button><button onclick="playTestTone()">Play 2.5s sound</button><small>Portrait HTML preview · 9:16</small></div></body></html>
+        <body><div class="card"><h1>Make it move.</h1><button onclick="this.textContent='Nice!'">Try an interaction</button><button onclick="playTestTone()">Play 2.5s sound</button><small>Portrait HTML preview Â· 9:16</small></div></body></html>
         """;
 }
 

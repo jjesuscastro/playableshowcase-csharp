@@ -48,12 +48,18 @@
       <MenuItem Header="_Settings">
         <MenuItem Header="Default folder for new HTMLs..." Click="ChooseDefaultVideoSaveFolder_Click" />
         <MenuItem Header="Temporary recording files folder..." Click="ChooseTemporaryRecordingFolder_Click" />
+        <Separator />
         <MenuItem Header="Local HTML loading">
           <MenuItem x:Name="LocalHtmlFileMenuItem" Header="File URL (default)" IsCheckable="True"
                     Click="LocalHtmlFileMode_Click" />
           <MenuItem x:Name="LocalHtmlAbsoluteMenuItem" Header="Absolute handler" IsCheckable="True"
                     Click="LocalHtmlAbsoluteMode_Click" />
         </MenuItem>
+      </MenuItem>
+      <MenuItem Header="_Dropbox">
+        <MenuItem Header="Scan for Dropbox folders" Click="ScanDropboxFolders_Click" />
+        <MenuItem x:Name="ConnectDropboxMenuItem" Header="Connect Dropbox..." Click="ConnectDropbox_Click" />
+        <MenuItem x:Name="DisconnectDropboxMenuItem" Header="Disconnect Dropbox" Click="DisconnectDropbox_Click" Visibility="Collapsed" />
       </MenuItem>
       <MenuItem Header="_Help">
         <MenuItem Header="Check for _Updates" Click="CheckForUpdatesMenu_Click" />
@@ -85,16 +91,41 @@
             </ListBox.Resources>
             <ListBox.ItemTemplate>
               <DataTemplate>
-                <Grid>
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                  <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontSize="12" />
-                    <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextMutedBrush}" FontSize="10" Margin="0,3,0,0" />
-                  </StackPanel>
-                  <Button Grid.Column="1" Content="{Binding StartTaskButtonText}" Tag="{Binding}" Click="StartTask_Click" IsEnabled="{Binding CanStartTask}" Padding="4,3" Margin="3,0,0,0" FontSize="9" ToolTip="Start or restart task timing" />
-                  <Button Grid.Column="2" Content="End" Tag="{Binding}" Click="EndTask_Click" IsEnabled="{Binding CanEndTask}" Padding="4,3" Margin="3,0,0,0" FontSize="9" ToolTip="End task timing" />
-                  <Button Grid.Column="3" Content="&#x00D7;" Tag="{Binding}" Click="RemoveHtml_Click" Padding="5,3" Margin="3,0,0,0" FontSize="12" ToolTip="Remove from checklist" />
-                </Grid>
+                <Border Padding="5,4" Margin="0,1" CornerRadius="6">
+                  <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontSize="12">
+                        <TextBlock.Style>
+                          <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="#FFF2F3F7" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding DropboxSyncInProgress}" Value="True"><Setter Property="Foreground" Value="#FFFFC56E" /></DataTrigger>
+                              <DataTrigger Binding="{Binding DropboxLinkReady}" Value="True"><Setter Property="Foreground" Value="#FF6FE2A0" /></DataTrigger>
+                              <DataTrigger Binding="{Binding DropboxSyncFailed}" Value="True"><Setter Property="Foreground" Value="#FFFF858D" /></DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </TextBlock.Style>
+                      </TextBlock>
+                      <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextMutedBrush}" FontSize="10" Margin="0,3,0,0" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="{Binding StartTaskButtonText}" Tag="{Binding}" Click="StartTask_Click" IsEnabled="{Binding CanStartTask}" Padding="4,3" Margin="3,0,0,0" FontSize="9" ToolTip="Start or restart task timing" />
+                    <Button Grid.Column="2" Content="End" Tag="{Binding}" Click="EndTask_Click" IsEnabled="{Binding CanEndTask}" Padding="4,3" Margin="3,0,0,0" FontSize="9" ToolTip="End task timing" />
+                    <Button Grid.Column="3" Content="&#x00D7;" Tag="{Binding}" Click="RemoveHtml_Click" Padding="5,3" Margin="3,0,0,0" FontSize="12" ToolTip="Remove from checklist" />
+                    <ProgressBar Grid.Row="1" Grid.ColumnSpan="4" Height="4" Margin="0,5,0,1"
+                                 IsIndeterminate="True" Background="#FF303541" Foreground="#FFFFB44B">
+                      <ProgressBar.Style>
+                        <Style TargetType="ProgressBar">
+                          <Setter Property="Visibility" Value="Collapsed" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding DropboxSyncInProgress}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </ProgressBar.Style>
+                    </ProgressBar>
+                  </Grid>
+                </Border>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>

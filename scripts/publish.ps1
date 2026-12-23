@@ -3,6 +3,14 @@ param([switch]$CreateArchive, [switch]$CreateSingleExe)
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$dotenvPath = Join-Path $projectRoot '.env'
+if (-not (Test-Path -LiteralPath $dotenvPath)) {
+    throw "Dropbox app key configuration is missing. Create $dotenvPath with DROPBOX_APP_KEY=<app key>."
+}
+$dropboxKeyLine = Get-Content -LiteralPath $dotenvPath | Where-Object { $_ -match '^\s*DROPBOX_APP_KEY\s*=' } | Select-Object -First 1
+if (-not $dropboxKeyLine) { throw 'The project .env file must define DROPBOX_APP_KEY.' }
+$dropboxAppKey = ($dropboxKeyLine -replace '^\s*DROPBOX_APP_KEY\s*=\s*', '').Trim().Trim('"', "'")
+if ([string]::IsNullOrWhiteSpace($dropboxAppKey)) { throw 'DROPBOX_APP_KEY in .env is empty.' }
 $packageRoot = Join-Path $projectRoot 'dist\PlayableShowcase'
 $appFolder = Join-Path $packageRoot 'app'
 $archivePath = Join-Path $projectRoot 'dist\PlayableShowcase-win-x64.zip'
@@ -24,6 +32,9 @@ dotnet publish (Join-Path $projectRoot 'PlayableRecorder.csproj') `
 if ($LASTEXITCODE -ne 0) {
     throw 'dotnet publish failed.'
 }
+Set-Content -LiteralPath (Join-Path $appFolder 'dropbox-app-key.txt') -Value $dropboxAppKey -NoNewline -Encoding ASCII
+$packagedSyncRoots = Join-Path $appFolder 'dropbox-sync-roots.json'
+if (Test-Path -LiteralPath $packagedSyncRoots) { Remove-Item -LiteralPath $packagedSyncRoots -Force }
 
 # Keep the Chromium English (United States) language packs and remove other locales.
 $localesFolder = Join-Path $appFolder 'locales'
@@ -66,6 +77,9 @@ if ($CreateSingleExe) {
     }
 
     Copy-Item (Join-Path $singleFileStage 'PlayableShowcase.exe') $singleFileExe -Force
+    Set-Content -LiteralPath (Join-Path $projectRoot 'dist\dropbox-app-key.txt') -Value $dropboxAppKey -NoNewline -Encoding ASCII
+    $singleFileSyncRoots = Join-Path $projectRoot 'dist\dropbox-sync-roots.json'
+    if (Test-Path -LiteralPath $singleFileSyncRoots) { Remove-Item -LiteralPath $singleFileSyncRoots -Force }
 }
 
 if ($CreateArchive) {

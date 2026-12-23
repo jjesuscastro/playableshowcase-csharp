@@ -10,6 +10,7 @@ Standalone Windows app for previewing interactive HTML in a portrait canvas and 
 - Captures only the Chromium process tree's audio through WASAPI process loopback.
 - Converts embedded H.264 video and AAC audio to Chromium-supported WebM for playback; the source HTML remains unchanged and the prepared copy is cached locally.
 - Refreshes the HTML experience before each take.
+- Waits for Dropbox to confirm the saved video's content hash, then copies the containing folder link and stores it on its HTML checklist item.
 - Blocks popup windows, CTA links, and top-level redirects; a brief toast shows when a launch attempt is blocked.
 - Writes H.264/AAC MP4 at 1080 × 1920 and 30 or 60 fps, defaulting to 60 fps.
 - Aligns the audio and video tracks to the same start/stop clock and preserves the full take duration.
@@ -26,6 +27,10 @@ dotnet run
 Choose **Add HTMLs** to add one or more files to the checklist, then select an item to load it in the preview. Choose **Record** to refresh the page and start a take, interact with the preview, then choose **Stop**. After the MP4 is finalized, choose where to save it. If that dialog is canceled, the recording is kept in the local `Videos\PlayableShowcase` folder under your Windows user profile.
 
 After saving, use the two trim handles below the video preview to choose new start and end frames. The preview seeks to each handle while you drag. Choose **Preview selection** to play the selected section, then **Save trim** to replace the MP4 in place with the trimmed video.
+
+To copy Dropbox links automatically, choose **Dropbox → Connect Dropbox** once, approve Playable Showcase in the browser, and paste the one-time code into the app. The publisher injects the Dropbox app key from the ignored project `.env`; the app detects local Dropbox sync roots through Windows Cloud Files and locates uploaded videos through Dropbox API search. It stores confirmed local-to-Dropbox folder mappings under the current Windows user profile. The key is not stored in source or companion scripts. Both Applovin transfer scripts read the same `.env`. The app stores its refresh token encrypted for the current Windows user. Dropbox must have `account_info.read`, `files.metadata.read`, `sharing.read`, and `sharing.write` enabled for the app.
+
+Use **Copy sheets information → Copy links** to copy one folder link per HTML checklist row, with blank rows for HTMLs that do not have a Dropbox link.
 
 ## Build a portable folder
 

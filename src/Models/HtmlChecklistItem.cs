@@ -9,6 +9,9 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
     private string? _recordedFilePath;
     private string? _videoSaveFolderPath;
     private string? _gameName;
+    private string? _dropboxFolderLink;
+    private bool _dropboxSyncInProgress;
+    private bool _dropboxSyncFailed;
     private string _comment = string.Empty;
     private readonly HashSet<string> _savedVideoPaths = new(StringComparer.OrdinalIgnoreCase);
     private int _savedVideoCount;
@@ -32,6 +35,28 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             OnPropertyChanged();
         }
     }
+    public string? DropboxFolderLink
+    {
+        get => _dropboxFolderLink;
+        private set
+        {
+            if (string.Equals(_dropboxFolderLink, value, StringComparison.Ordinal)) return;
+            _dropboxFolderLink = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DropboxLinkReady));
+        }
+    }
+    public bool DropboxSyncInProgress
+    {
+        get => _dropboxSyncInProgress;
+        private set { if (_dropboxSyncInProgress == value) return; _dropboxSyncInProgress = value; OnPropertyChanged(); }
+    }
+    public bool DropboxSyncFailed
+    {
+        get => _dropboxSyncFailed;
+        private set { if (_dropboxSyncFailed == value) return; _dropboxSyncFailed = value; OnPropertyChanged(); }
+    }
+    public bool DropboxLinkReady => !string.IsNullOrWhiteSpace(DropboxFolderLink);
     public DateTime? TaskStartedAt
     {
         get => _taskStartedAt;
@@ -107,7 +132,7 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
 
     public void RestoreState(DateTime? taskStartedAt, DateTime? taskEndedAt, bool isCompleted, string? recordedFilePath,
         int savedVideoCount = 0, string? videoSaveFolderPath = null, string? gameName = null, string? comment = null,
-        IEnumerable<string>? savedVideoPaths = null)
+        IEnumerable<string>? savedVideoPaths = null, string? dropboxFolderLink = null)
     {
         TaskStartedAt = taskStartedAt;
         TaskEndedAt = taskEndedAt;
@@ -119,6 +144,7 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
             : videoSaveFolderPath;
         GameName = gameName;
         Comment = comment ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(dropboxFolderLink)) SetDropboxFolderLink(dropboxFolderLink);
         _savedVideoPaths.Clear();
         if (savedVideoPaths is not null)
         {
@@ -146,6 +172,26 @@ public sealed class HtmlChecklistItem : System.ComponentModel.INotifyPropertyCha
     }
 
     public void SetVideoSaveFolder(string path) => _videoSaveFolderPath = path;
+
+    public void SetDropboxSyncing()
+    {
+        DropboxFolderLink = null;
+        DropboxSyncInProgress = true;
+        DropboxSyncFailed = false;
+    }
+
+    public void SetDropboxFolderLink(string link)
+    {
+        DropboxFolderLink = link;
+        DropboxSyncInProgress = false;
+        DropboxSyncFailed = false;
+    }
+
+    public void SetDropboxSyncFailed()
+    {
+        DropboxSyncInProgress = false;
+        DropboxSyncFailed = true;
+    }
 
     public void StartTask(DateTime time)
     {
