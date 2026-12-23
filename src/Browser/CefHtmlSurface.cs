@@ -363,6 +363,21 @@ internal sealed class CefHtmlSurface : IDisposable
             _browser.GetBrowser().GetHost().SendMouseMoveEvent(x, y, false, modifiers);
     }
 
+    public void SendPreviewTouch(TouchEventType type, int x, int y)
+    {
+        if (!_browser.IsBrowserInitialized) return;
+        _browser.GetBrowser().GetHost().SendTouchEvent(new TouchEvent
+        {
+            Id = 1,
+            X = x,
+            Y = y,
+            PointerType = PointerType.Touch,
+            Type = type,
+            Pressure = type == TouchEventType.Released ? 0 : 0.5f,
+            Modifiers = CefEventFlags.None
+        });
+    }
+
     public void SendMouseLeave()
     {
         if (_browser.IsBrowserInitialized)

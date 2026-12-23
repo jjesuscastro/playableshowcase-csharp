@@ -75,6 +75,7 @@ public partial class MainWindow : Window
     private object? _timestampCopyFeedbackOriginalContent;
     private bool _loadingAudioOutputs;
     private bool _previewPointerCaptured;
+    private bool _previewTouchActive;
     private bool _autoScrollEnabled;
     private MouseButtonType _previewCapturedButton;
     private CefHtmlSurface? _surface;
@@ -2160,7 +2161,10 @@ public partial class MainWindow : Window
         if (e.LeftButton == MouseButtonState.Pressed) modifiers |= CefEventFlags.LeftMouseButton;
         if (e.MiddleButton == MouseButtonState.Pressed) modifiers |= CefEventFlags.MiddleMouseButton;
         if (e.RightButton == MouseButtonState.Pressed) modifiers |= CefEventFlags.RightMouseButton;
-        _surface?.SendMouseMove(x, y, modifiers);
+        if (_previewTouchActive)
+            _surface?.SendPreviewTouch(CefSharp.Enums.TouchEventType.Moved, x, y);
+        else
+            _surface?.SendMouseMove(x, y, modifiers);
     }
 
     private void BrowserPreview_MouseLeave(object sender, MouseEventArgs e)
@@ -2175,14 +2179,26 @@ public partial class MainWindow : Window
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
         _previewCapturedButton = ToCefButton(e.ChangedButton);
         _previewPointerCaptured = Mouse.Capture(BrowserPreview, CaptureMode.Element);
-        _surface?.SendMouseButton(x, y, _previewCapturedButton, released: false, clickCount: 1, GetModifiers());
+        if (e.ChangedButton == MouseButton.Left)
+        {
+            _previewTouchActive = true;
+            _surface?.SendPreviewTouch(CefSharp.Enums.TouchEventType.Pressed, x, y);
+        }
+        else
+            _surface?.SendMouseButton(x, y, _previewCapturedButton, released: false, clickCount: 1, GetModifiers());
         e.Handled = true;
     }
 
     private void BrowserPreview_MouseUp(object sender, MouseButtonEventArgs e)
     {
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
-        _surface?.SendMouseButton(x, y, ToCefButton(e.ChangedButton), released: true, clickCount: 1, GetModifiers());
+        if (e.ChangedButton == MouseButton.Left && _previewTouchActive)
+        {
+            _surface?.SendPreviewTouch(CefSharp.Enums.TouchEventType.Released, x, y);
+            _previewTouchActive = false;
+        }
+        else
+            _surface?.SendMouseButton(x, y, ToCefButton(e.ChangedButton), released: true, clickCount: 1, GetModifiers());
         _previewPointerCaptured = false;
         if (Mouse.Captured == BrowserPreview) Mouse.Capture(null);
         e.Handled = true;
@@ -2193,7 +2209,13 @@ public partial class MainWindow : Window
         if (!_previewPointerCaptured) return;
         _previewPointerCaptured = false;
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
-        _surface?.SendMouseButton(x, y, _previewCapturedButton, released: true, clickCount: 1, GetModifiers());
+        if (_previewTouchActive)
+        {
+            _surface?.SendPreviewTouch(CefSharp.Enums.TouchEventType.Released, x, y);
+            _previewTouchActive = false;
+        }
+        else
+            _surface?.SendMouseButton(x, y, _previewCapturedButton, released: true, clickCount: 1, GetModifiers());
     }
 
     private void BrowserPreview_MouseWheel(object sender, MouseWheelEventArgs e)
