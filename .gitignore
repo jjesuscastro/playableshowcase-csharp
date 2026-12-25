@@ -15,5 +15,6 @@
 *.sln.docstates
 
 # Temporary files and logs
+/docs/
 *.tmp
 *.log
