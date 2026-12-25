@@ -314,16 +314,20 @@
         </Trigger>
       </Style.Triggers>
     </Style>
-    <Style TargetType="Separator">
+    <Style x:Key="AccentMenuSeparatorStyle"
+           TargetType="Separator">
       <Setter Property="Height"
               Value="1"/>
       <Setter Property="Margin"
-              Value="0,3"/>
+              Value="-35,3,-5,3"/>
+      <Setter Property="HorizontalAlignment"
+              Value="Stretch"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Separator">
             <Border Height="1"
-                    Background="#FF343947"/>
+                    HorizontalAlignment="Stretch"
+                    Background="{StaticResource AccentBrush}"/>
           </ControlTemplate>
         </Setter.Value>
       </Setter>

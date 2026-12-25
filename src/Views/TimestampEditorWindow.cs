@@ -1,8 +1,11 @@
+using System.IO;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shell;
 
 namespace PlayableRecorder;
 
@@ -29,9 +32,16 @@ internal sealed class TimestampEditorWindow : Window
         MinHeight = 250;
         MaxHeight = 380;
         ResizeMode = ResizeMode.NoResize;
-        WindowStyle = WindowStyle.SingleBorderWindow;
+        WindowStyle = WindowStyle.None;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = 38,
+            ResizeBorderThickness = new Thickness(0),
+            GlassFrameThickness = new Thickness(0),
+            UseAeroCaptionButtons = false
+        });
         Background = (Brush)Application.Current.FindResource("AppBackgroundBrush");
         Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247));
         FontFamily = new FontFamily("Segoe UI");
@@ -40,7 +50,58 @@ internal sealed class TimestampEditorWindow : Window
         _endBase = endedAt ?? now;
 
         var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(38) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var titleBar = new Grid { Background = new SolidColorBrush(Color.FromRgb(16, 19, 26)) };
+        titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var titleContent = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 0, 0)
+        };
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "icon.png");
+        if (File.Exists(iconPath))
+            titleContent.Children.Add(new Image
+            {
+                Source = new BitmapImage(new System.Uri(iconPath)),
+                Width = 16,
+                Height = 16
+            });
+        titleContent.Children.Add(new TextBlock
+        {
+            Text = "Playable Showcase",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(232, 234, 240)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0)
+        });
+        titleContent.Children.Add(new TextBlock
+        {
+            Text = "· Edit timestamps",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.FromRgb(146, 153, 170)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0)
+        });
+        titleBar.Children.Add(titleContent);
+        var closeButton = new Button
+        {
+            Content = "\u00D7",
+            Style = (Style)Application.Current.FindResource("WindowCloseButtonStyle"),
+            ToolTip = "Close"
+        };
+        WindowChrome.SetIsHitTestVisibleInChrome(closeButton, true);
+        closeButton.Click += (_, _) => Close();
+        Grid.SetColumn(closeButton, 1);
+        titleBar.Children.Add(closeButton);
+        root.Children.Add(titleBar);
+
         var content = new StackPanel { Margin = new Thickness(18) };
+        Grid.SetRow(content, 1);
         root.Children.Add(content);
         content.Children.Add(new TextBlock
         {

@@ -1,0 +1,83 @@
+<Window x:Class="PlayableRecorder.DropboxWelcomeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Dropbox folder-link guide" Width="1010" Height="698"
+        WindowStyle="None" WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="#FF0C0E13" Foreground="#FFF2F3F7" FontFamily="Segoe UI">
+  <shell:WindowChrome.WindowChrome>
+    <shell:WindowChrome CaptionHeight="38" ResizeBorderThickness="0" GlassFrameThickness="0"
+                        CornerRadius="0" UseAeroCaptionButtons="False" />
+  </shell:WindowChrome.WindowChrome>
+  <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="38"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Grid Grid.Row="0" Background="#FF10131A">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+        <Image x:Name="AppIconImage" Width="16" Height="16" />
+        <TextBlock Text="Playable Showcase" FontSize="12" FontWeight="SemiBold" Foreground="#FFE8EAF0"
+                   VerticalAlignment="Center" Margin="6,0,0,0" />
+        <TextBlock Text="· Dropbox folder-link guide" FontSize="12" Foreground="#FF9299AA"
+                   VerticalAlignment="Center" Margin="8,0,0,0" />
+      </StackPanel>
+      <Button Grid.Column="1" Content="&#x00D7;" Style="{StaticResource WindowCloseButtonStyle}"
+              shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="Close_Click" ToolTip="Close" />
+    </Grid>
+  <Grid Grid.Row="1" Margin="28">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <Grid Margin="0,0,0,20">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <StackPanel>
+        <TextBlock Text="PLAYABLE SHOWCASE" FontSize="10" FontWeight="Bold" Foreground="#FFB7A1FF" />
+        <TextBlock Text="Dropbox folder links" FontSize="21" FontWeight="SemiBold" Margin="0,3,0,0" />
+      </StackPanel>
+      <TextBlock Text="OPTIONAL SETUP" Grid.Column="1" VerticalAlignment="Center"
+                 Foreground="#FF9299AA" FontSize="10" FontWeight="Bold" />
+    </Grid>
+
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="360"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Border Grid.Column="0" Background="#FF13161E" BorderBrush="#FF272C38" BorderThickness="1"
+              CornerRadius="12" Padding="24">
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="SAVE TIME AFTER EACH TAKE" FontSize="10" FontWeight="Bold" Foreground="#FFB7A1FF" />
+          <TextBlock Text="Connect your Dropbox" FontSize="25" FontWeight="SemiBold" TextWrapping="Wrap"
+                     Margin="0,10,0,16" />
+          <TextBlock Text="When a recording is saved in a Dropbox folder, Playable Showcase can wait for it to finish syncing, find the video, and copy or create a link to its containing folder." TextWrapping="Wrap" FontSize="14" Foreground="#FFD3D6DF" LineHeight="23" />
+          <TextBlock Text="Then choose Copy sheets information → Copy links. It copies one row per checklist item, with blank rows where a link is missing, so the pasted links stay aligned with the rest of your Google Sheets data." TextWrapping="Wrap" FontSize="14" Foreground="#FFD3D6DF" LineHeight="23" Margin="0,14,0,0" />
+          <TextBlock Text="Dropbox connection is optional. You can connect later from the Dropbox menu." TextWrapping="Wrap" FontSize="12" Foreground="#FF9299AA" Margin="0,16,0,0" />
+        </StackPanel>
+      </Border>
+
+      <Border Grid.Column="2" Background="#FF13161E" BorderBrush="#FF272C38" BorderThickness="1"
+              CornerRadius="12" Padding="14">
+        <Grid>
+          <Image x:Name="WorkflowImage" Stretch="Uniform" SnapsToDevicePixels="True" />
+          <Border VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="12"
+                  Background="#E610131A" BorderBrush="#FF343947" BorderThickness="1"
+                  CornerRadius="5" Padding="8,4">
+            <TextBlock Text="RECORDING  →  DROPBOX LINK  →  GOOGLE SHEETS" FontSize="9"
+                       FontWeight="Bold" Foreground="#FFD3D6DF" />
+          </Border>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Grid Grid.Row="2" Margin="0,20,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <CheckBox x:Name="DontShowAgainCheckBox" Content="Don't show this message on startup again"
+                VerticalAlignment="Center" Foreground="#FFD3D6DF" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal">
+        <Button Content="Not now" Click="NotNow_Click" MinWidth="100" Margin="0,0,10,0" />
+        <Button Content="Connect Dropbox" Click="Connect_Click" MinWidth="140"
+                Style="{StaticResource PrimaryButtonStyle}" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+  </Grid>
+</Window>

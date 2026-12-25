@@ -101,7 +101,7 @@ public static class CacheCleanupWindowDrag
     $script:cleanupDetail.Size = New-Object System.Drawing.Size(370, 22)
     $script:cleanupDetail.Font = New-Object System.Drawing.Font('Segoe UI', 9)
     $script:cleanupDetail.ForeColor = [System.Drawing.Color]::FromArgb(166, 170, 183)
-    $script:cleanupDetail.Text = 'The cache will be cleared after the app exits.'
+    $script:cleanupDetail.Text = 'Cache and app settings will reset after the app exits.'
     $script:cleanupForm.Controls.Add($script:cleanupDetail)
 
     $script:cleanupPercent = New-Object System.Windows.Forms.Label
@@ -188,7 +188,7 @@ public static class CacheCleanupWindowDrag
         Set-CleanupProgress ([Math]::Min(94, $percent)) 'Clearing temporary files' "Removed file $fileNumber of $($files.Count)."
     }
 
-    Set-CleanupProgress 96 'Removing empty cache folders' 'Finishing cleanup...'
+        Set-CleanupProgress 96 'Resetting app preferences' 'Finishing cleanup...'
     foreach ($target in $job.Targets) {
         if ([System.IO.Directory]::Exists($target)) {
             try {
@@ -204,7 +204,7 @@ public static class CacheCleanupWindowDrag
     }
 
     if ($failures.Count -eq 0) {
-        Set-CleanupProgress 100 'Temporary files cleared' 'Cleanup is complete. You can reopen Playable Showcase.'
+        Set-CleanupProgress 100 'Cache and preferences reset' 'Cleanup is complete. You can reopen Playable Showcase.'
         Start-Sleep -Milliseconds 1800
     } else {
         $firstFailure = [System.IO.Path]::GetFileName(($failures[0] -split ' : ', 2)[0])

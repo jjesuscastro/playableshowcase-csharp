@@ -1,3 +1,4 @@
+using System.IO;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
@@ -26,7 +27,7 @@ public partial class TutorialWindow : Window
         new("STEP 6 OF 7", "Repeat for today's tasks",
             "For each remaining HTML, click Start, record the required runs, stop and save each MP4, then click End. Continue until you have completed all tasks assigned for today."),
         new("STEP 7 OF 7", "Copy sheets information",
-            "Click Copy sheets information and choose Copy timestamps, Copy comments, or Copy video count. Each option copies one row per HTML for pasting into Google Sheets. Empty comments stay as blank rows, and video counts include 0 for HTMLs without saved videos."),
+            "Copy sheets information is for every HTML, with one row per item for Google Sheets. Choose timestamps, comments, video counts, or Dropbox links there. Use the separate Copy selected button for only the current HTML's timestamps, comment, video count, or link."),
     ];
 
     private int _pageIndex;
@@ -34,8 +35,12 @@ public partial class TutorialWindow : Window
     public TutorialWindow()
     {
         InitializeComponent();
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "icon.png");
+        if (File.Exists(iconPath)) AppIconImage.Source = new BitmapImage(new System.Uri(iconPath));
         ShowPage();
     }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     private void Previous_Click(object sender, RoutedEventArgs e)
     {
@@ -161,10 +166,11 @@ public partial class TutorialWindow : Window
                     break;
                 case 7:
                     Highlight(dc, new Rect(20, 374, 197, 39));
-                    DrawRounded(dc, new Rect(25, 275, 187, 93), Color.FromRgb(25, 29, 39), Color.FromRgb(57, 63, 78), 1, 6);
-                    DrawText(dc, "Copy timestamps", 38, 286, 10, Color.FromRgb(242, 243, 247));
-                    DrawText(dc, "Copy comments", 38, 315, 10, Color.FromRgb(242, 243, 247));
-                    DrawText(dc, "Copy video count", 38, 344, 10, Color.FromRgb(242, 243, 247));
+                    DrawRounded(dc, new Rect(25, 252, 187, 116), Color.FromRgb(25, 29, 39), Color.FromRgb(57, 63, 78), 1, 6);
+                    DrawText(dc, "Copy timestamps", 38, 260, 9, Color.FromRgb(242, 243, 247));
+                    DrawText(dc, "Copy comments", 38, 282, 9, Color.FromRgb(242, 243, 247));
+                    DrawText(dc, "Copy video count", 38, 304, 9, Color.FromRgb(242, 243, 247));
+                    DrawText(dc, "Copy links", 38, 326, 9, Color.FromRgb(242, 243, 247));
                     DrawRounded(dc, new Rect(382, 269, 334, 91), Color.FromRgb(25, 29, 39), Color.FromRgb(57, 63, 78), 1, 6);
                     DrawText(dc, "Google Sheets", 394, 277, 10, Color.FromRgb(217, 219, 227), true);
                     DrawText(dc, "HTML                         Start Time       End Time", 394, 300, 9, Color.FromRgb(146, 153, 170));

@@ -7,6 +7,9 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shell;
 
 namespace PlayableRecorder;
 
@@ -540,20 +543,77 @@ internal sealed class DropboxCodeDialog : Window
         _connectAsync = connectAsync;
         Title = "Connect Dropbox";
         Width = 500;
-        Height = 250;
         MinWidth = 500;
-        MinHeight = 250;
+        SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
+        WindowStyle = WindowStyle.None;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = 38,
+            ResizeBorderThickness = new Thickness(0),
+            GlassFrameThickness = new Thickness(0),
+            UseAeroCaptionButtons = false
+        });
         Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(12, 14, 19));
         Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(242, 243, 247));
         FontFamily = new System.Windows.Media.FontFamily("Segoe UI");
 
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(38) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var titleBar = new Grid { Background = new SolidColorBrush(Color.FromRgb(16, 19, 26)) };
+        titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var titleContent = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 0, 0)
+        };
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "icon.png");
+        if (File.Exists(iconPath))
+            titleContent.Children.Add(new Image
+            {
+                Source = new BitmapImage(new System.Uri(iconPath)),
+                Width = 16,
+                Height = 16
+            });
+        titleContent.Children.Add(new TextBlock
+        {
+            Text = "Playable Showcase",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(232, 234, 240)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0)
+        });
+        titleContent.Children.Add(new TextBlock
+        {
+            Text = "· Connect Dropbox",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.FromRgb(146, 153, 170)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0)
+        });
+        titleBar.Children.Add(titleContent);
+        var closeButton = new Button
+        {
+            Content = "\u00D7",
+            Style = (Style)Application.Current.FindResource("WindowCloseButtonStyle"),
+            ToolTip = "Close"
+        };
+        WindowChrome.SetIsHitTestVisibleInChrome(closeButton, true);
+        closeButton.Click += (_, _) => Close();
+        Grid.SetColumn(closeButton, 1);
+        titleBar.Children.Add(closeButton);
+        root.Children.Add(titleBar);
+
         var layout = new Grid { Margin = new Thickness(22, 20, 22, 18) };
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var instructions = new TextBlock
@@ -667,7 +727,9 @@ internal sealed class DropboxCodeDialog : Window
 
         Grid.SetRow(buttons, 3);
         layout.Children.Add(buttons);
-        Content = layout;
+        Grid.SetRow(layout, 1);
+        root.Children.Add(layout);
+        Content = root;
         Loaded += (_, _) => _codeBox.Focus();
     }
 

@@ -17,14 +17,24 @@ internal static class TemporaryFileCleaner
         Directory.CreateDirectory(jobDirectory);
         var helperPath = Path.Combine(jobDirectory, "Clear-Temporary-Files.ps1");
         var jobPath = Path.Combine(jobDirectory, "job.json");
-        var targets = new[]
+        var targets = new List<string>
         {
             Path.Combine(localRoot, "CefCache"),
             Path.Combine(localRoot, "PreparedHtml"),
+            Path.Combine(localRoot, "temp"),
             UpdateService.GetUpdatesDirectory(),
             Path.Combine(Path.GetTempPath(), "PlayableRecorder"),
-            Path.Combine(localRoot, "tutorial-seen.flag")
+            Path.Combine(localRoot, "tutorial-seen.flag"),
+            Path.Combine(localRoot, "dropbox-welcome-dismissed.flag"),
+            Path.Combine(localRoot, "audio-output-device.txt"),
+            Path.Combine(localRoot, "html-loading-mode.txt"),
+            Path.Combine(localRoot, "default-video-save-folder.txt"),
+            Path.Combine(localRoot, "temporary-recording-folder.txt"),
+            Path.Combine(localRoot, "dropbox-refresh-token.bin"),
+            Path.Combine(localRoot, "dropbox-folder-mappings.json"),
+            Path.Combine(localRoot, "dropbox-folder-mappings.json.tmp")
         };
+        AddCustomTemporaryRecordingDirectories(targets, localRoot);
 
         try
         {
@@ -37,7 +47,7 @@ internal static class TemporaryFileCleaner
             var job = new CleanupJob(
                 parent.Id,
                 parent.StartTime.ToUniversalTime().Ticks,
-                targets,
+                targets.ToArray(),
                 jobDirectory);
             File.WriteAllText(jobPath, JsonSerializer.Serialize(job, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
@@ -69,6 +79,34 @@ internal static class TemporaryFileCleaner
             catch { }
             throw;
         }
+    }
+
+    private static void AddCustomTemporaryRecordingDirectories(List<string> targets, string localRoot)
+    {
+        var preferencePath = Path.Combine(localRoot, "temporary-recording-folder.txt");
+        try
+        {
+            var configuredRoot = File.ReadAllText(preferencePath).Trim();
+            if (string.IsNullOrWhiteSpace(configuredRoot) || !Directory.Exists(configuredRoot)) return;
+            var fullConfiguredRoot = Path.GetFullPath(configuredRoot);
+            var defaultRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "PlayableRecorder"));
+            if (string.Equals(fullConfiguredRoot, defaultRoot, StringComparison.OrdinalIgnoreCase) ||
+                fullConfiguredRoot.StartsWith(defaultRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return;
+
+            foreach (var directory in Directory.EnumerateDirectories(fullConfiguredRoot, "*", SearchOption.TopDirectoryOnly))
+            {
+                if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out _)) continue;
+                if (File.Exists(Path.Combine(directory, "audio.wav")) ||
+                    File.Exists(Path.Combine(directory, "video.h264")) ||
+                    File.Exists(Path.Combine(directory, "recording.mp4")))
+                    targets.Add(directory);
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (ArgumentException) { }
+        catch (NotSupportedException) { }
+        catch (System.Security.SecurityException) { }
     }
 
     private sealed record CleanupJob(int ProcessId, long ProcessStartTimeUtcTicks, string[] Targets, string HelperDirectory);

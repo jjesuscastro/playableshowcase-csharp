@@ -38,7 +38,7 @@
     <Menu Grid.Row="1" Background="#FF10131A" Foreground="#FFF2F3F7" Padding="8,2">
       <MenuItem Header="_File">
         <MenuItem Header="_New Session" Click="NewSession_Click" />
-        <Separator />
+        <Separator Style="{StaticResource AccentMenuSeparatorStyle}" />
         <MenuItem Header="_Save Session" InputGestureText="Ctrl+S" Click="SaveSession_Click" />
         <MenuItem Header="_Load Session" InputGestureText="Ctrl+O" Click="LoadSession_Click" />
         <MenuItem Header="Add _HTMLs" InputGestureText="Ctrl+Shift+O" Click="OpenHtml_Click" />
@@ -48,7 +48,7 @@
       <MenuItem Header="_Settings">
         <MenuItem Header="Default folder for new HTMLs..." Click="ChooseDefaultVideoSaveFolder_Click" />
         <MenuItem Header="Temporary recording files folder..." Click="ChooseTemporaryRecordingFolder_Click" />
-        <Separator />
+        <Separator Style="{StaticResource AccentMenuSeparatorStyle}" />
         <MenuItem Header="Local HTML loading">
           <MenuItem x:Name="LocalHtmlFileMenuItem" Header="File URL (default)" IsCheckable="True"
                     Click="LocalHtmlFileMode_Click" />
@@ -63,7 +63,7 @@
       </MenuItem>
       <MenuItem Header="_Help">
         <MenuItem Header="Check for _Updates" Click="CheckForUpdatesMenu_Click" />
-        <Separator />
+        <Separator Style="{StaticResource AccentMenuSeparatorStyle}" />
         <MenuItem Header="_Repeat Tutorial" Click="RepeatTutorial_Click" />
         <MenuItem Header="Clear Cache and E_xit" Click="ClearCacheAndExit_Click" />
       </MenuItem>

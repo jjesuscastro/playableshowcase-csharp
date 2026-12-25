@@ -121,6 +121,9 @@ public partial class MainWindow : Window
     private static string TutorialSeenPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "PlayableRecorder", "tutorial-seen.flag");
+    private static string DropboxWelcomeDismissedPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PlayableRecorder", "dropbox-welcome-dismissed.flag");
 
     public MainWindow()
     {
@@ -198,6 +201,24 @@ public partial class MainWindow : Window
             var updateError = UpdateService.ConsumeUpdateError();
             if (updateError is not null)
                 ShowUpdateFailureToast($"The update failed and the previous version was restored. {updateError}");
+
+            if (!_dropboxLinkService.IsConnected && !File.Exists(DropboxWelcomeDismissedPath))
+            {
+                var welcome = new DropboxWelcomeWindow { Owner = this };
+                welcome.ShowDialog();
+                if (welcome.DontShowAgain)
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(DropboxWelcomeDismissedPath)!);
+                        File.WriteAllText(DropboxWelcomeDismissedPath, DateTimeOffset.UtcNow.ToString("O"));
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+
+                if (welcome.ConnectRequested) await ConnectDropboxAsync();
+            }
 
             _automaticUpdateCheckTimer.Start();
             if (updateError is null) _ = CheckForUpdatesAsync(manual: false);
@@ -745,6 +766,9 @@ public partial class MainWindow : Window
     }
 
     private async void ConnectDropbox_Click(object sender, RoutedEventArgs e)
+        => await ConnectDropboxAsync();
+
+    private async Task ConnectDropboxAsync()
     {
         try
         {
@@ -1246,7 +1270,7 @@ public partial class MainWindow : Window
 
         if (!ConfirmSessionCanClose("clearing temporary files and exiting")) return;
         var confirmation = MessageBox.Show(this,
-            "This clears the browser cache, prepared HTML cache, temporary recording data, and staged update files, then exits. The first-launch tutorial will show again next time. Saved sessions, source HTMLs, and completed MP4 videos are kept. Continue?",
+            "This clears browser and temporary files, disconnects Dropbox from this app, and resets app settings to their defaults before exiting. Your save locations, temporary recording folder, audio device, and HTML loading preference will be reset. The tutorial and Dropbox introduction will show again next time. Saved sessions, source HTMLs, and completed MP4 videos are kept. Continue?",
             "Clear Cache and Exit", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (confirmation != MessageBoxResult.Yes) return;
 
@@ -1579,9 +1603,13 @@ public partial class MainWindow : Window
     private void CopyTimestamps_Click(object sender, RoutedEventArgs e)
     {
         if (ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
-        Clipboard.SetText($"{FormatTaskTimestamp(item.TaskStartedAt)}\t{FormatTaskTimestamp(item.TaskEndedAt)}");
-        ShowTimestampCopied(CopyTimestampsButton);
-        FooterLabel.Text = $"Copied timestamps Â· {item.DisplayName}";
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("DarkRedirectContextMenuStyle"),
+            PlacementTarget = CopyTimestampsButton
+        };
+        AddSelectedCopyCommands(menu.Items);
+        menu.IsOpen = true;
     }
 
     private void HtmlComment_TextChanged(object sender, TextChangedEventArgs e)
@@ -1612,6 +1640,61 @@ public partial class MainWindow : Window
         menu.Items.Add(copyVideoCount);
         menu.Items.Add(copyLinks);
         menu.IsOpen = true;
+    }
+
+    private void AddSelectedCopyCommands(ItemCollection items)
+    {
+        var copyTimestamps = new MenuItem { Header = "Copy timestamps" };
+        copyTimestamps.Click += CopySelectedTimestamps_Click;
+        var copyComment = new MenuItem { Header = "Copy comment" };
+        copyComment.Click += CopySelectedComment_Click;
+        var copyVideoCount = new MenuItem { Header = "Copy video count" };
+        copyVideoCount.Click += CopySelectedVideoCount_Click;
+        var copyLink = new MenuItem { Header = "Copy link" };
+        copyLink.Click += CopySelectedLink_Click;
+        items.Add(copyTimestamps);
+        items.Add(copyComment);
+        items.Add(copyVideoCount);
+        items.Add(copyLink);
+    }
+
+    private void CopySelectedTimestamps_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
+        Clipboard.SetText($"{FormatTaskTimestamp(item.TaskStartedAt)}\t{FormatTaskTimestamp(item.TaskEndedAt)}");
+        ShowTimestampCopied(CopyTimestampsButton);
+        FooterLabel.Text = $"Copied timestamps · {item.DisplayName}";
+    }
+
+    private void CopySelectedComment_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
+        var comment = (item.Comment ?? string.Empty).Replace("\r", " ").Replace("\n", " ");
+        Clipboard.SetText(comment);
+        ShowTimestampCopied(CopyTimestampsButton);
+        FooterLabel.Text = $"Copied comment · {item.DisplayName}";
+    }
+
+    private void CopySelectedVideoCount_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
+        Clipboard.SetText(item.SavedVideoCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        ShowTimestampCopied(CopyTimestampsButton);
+        FooterLabel.Text = $"Copied video count · {item.DisplayName}";
+    }
+
+    private void CopySelectedLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
+        if (string.IsNullOrWhiteSpace(item.DropboxFolderLink))
+        {
+            ShowToast($"No Dropbox folder link is ready for {item.DisplayName}.", warning: true);
+            return;
+        }
+
+        Clipboard.SetText(item.DropboxFolderLink);
+        ShowTimestampCopied(CopyTimestampsButton);
+        FooterLabel.Text = $"Copied Dropbox link · {item.DisplayName}";
     }
 
     private void CopyAllTimestamps_Click(object sender, RoutedEventArgs e)
