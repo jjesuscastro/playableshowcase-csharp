@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 using CefSharp;
 using CefSharp.OffScreen;
 using System.IO;
@@ -143,7 +143,6 @@ public partial class MainWindow : Window
                 ShowCopyableErrorToast($"Could not update the audio output route. {ex.Message}", ex.ToString());
             }
         };
-        InitializeAudioOutputs();
         _useAbsoluteHtmlHandler = GetUseAbsoluteHtmlHandler();
         UpdateHtmlLoadingModeMenu();
         _recordingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
@@ -191,7 +190,13 @@ public partial class MainWindow : Window
                 catch (UnauthorizedAccessException) { }
             }
 
-            var initialized = await InitializeSurfaceAsync();
+            SetBusy("Starting browser and checking audio devices...");
+            await Dispatcher.Yield(DispatcherPriority.Render);
+            var audioInitialization = InitializeAudioOutputsAsync();
+            var surfaceInitialization = InitializeSurfaceAsync(showBusy: false);
+            await Task.WhenAll(audioInitialization, surfaceInitialization);
+            var initialized = await surfaceInitialization;
+            SetBusy(null);
             var updatedVersion = initialized
                 ? UpdateService.ConfirmUpdatedStartup(Environment.GetCommandLineArgs())
                 : null;
@@ -264,9 +269,9 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
-    private async Task<bool> InitializeSurfaceAsync()
+    private async Task<bool> InitializeSurfaceAsync(bool showBusy = true)
     {
-        SetBusy("Starting browser engine...");
+        if (showBusy) SetBusy("Starting browser engine...");
         try
         {
             var cachePath = Path.Combine(
@@ -348,13 +353,13 @@ public partial class MainWindow : Window
                 AutoSaveSessionIfAvailable();
                 FooterLabel.Text = "Ready";
             }
-            SetBusy(null);
+            if (showBusy) SetBusy(null);
             return true;
         }
         catch (Exception ex)
         {
             LogApplicationException("Chromium initialization", ex);
-            SetBusy(null);
+            if (showBusy) SetBusy(null);
             FooterLabel.Text = ex.Message;
             ShowErrorDialog(ex, "Unable to initialize Chromium");
             return false;
@@ -1084,7 +1089,7 @@ public partial class MainWindow : Window
             var progress = new Progress<UpdateProgress>(value =>
             {
                 if (IsLoaded && _updateDownloadCancellation?.IsCancellationRequested != true)
-                    FooterLabel.Text = $"Downloading update v{release.Version} Â· {value.Percent}%";
+                    FooterLabel.Text = $"Downloading update v{release.Version} · {value.Percent}%";
             });
             string stagedPackage;
             using (var cancellation = new CancellationTokenSource())
@@ -1317,7 +1322,7 @@ public partial class MainWindow : Window
             _hasRecoverySnapshot = false;
             _hasUnsavedSessionChanges = false;
             UpdateSessionStateLabel();
-            FooterLabel.Text = $"Session saved Â· {path}";
+            FooterLabel.Text = $"Session saved · {path}";
         }
         catch (Exception ex)
         {
@@ -1356,8 +1361,8 @@ public partial class MainWindow : Window
         UpdateSessionStateLabel();
         var missingFiles = _checklist.Count(item => !File.Exists(item.Path));
         FooterLabel.Text = missingFiles == 0
-            ? $"Session loaded Â· {_checklist.Count} HTMLs"
-            : $"Session loaded Â· {missingFiles} HTML file(s) not found";
+            ? $"Session loaded · {_checklist.Count} HTMLs"
+            : $"Session loaded · {missingFiles} HTML file(s) not found";
     }
 
     private static async Task<RecordingSession> ReadSessionAsync(string path)
@@ -1380,12 +1385,12 @@ public partial class MainWindow : Window
             await ApplySessionAsync(session, RecoverySessionPath, recoverySession: true);
             _hasRecoverySnapshot = true;
             UpdateSessionStateLabel();
-            FooterLabel.Text = $"Temporary session restored Â· {_checklist.Count} HTMLs";
+            FooterLabel.Text = $"Temporary session restored · {_checklist.Count} HTMLs";
         }
         catch (Exception ex)
         {
             LogApplicationException("Restoring temporary session", ex);
-            FooterLabel.Text = $"Temporary session could not be restored Â· {ex.Message}";
+            FooterLabel.Text = $"Temporary session could not be restored · {ex.Message}";
         }
     }
 
@@ -1456,8 +1461,8 @@ public partial class MainWindow : Window
         {
             var missingFiles = _checklist.Count(item => !File.Exists(item.Path));
             FooterLabel.Text = missingFiles == 0
-                ? $"Session loaded Â· {_checklist.Count} HTMLs"
-                : $"Session loaded Â· {missingFiles} HTML file(s) not found";
+                ? $"Session loaded · {_checklist.Count} HTMLs"
+                : $"Session loaded · {missingFiles} HTML file(s) not found";
         }
     }
 
@@ -1516,7 +1521,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LogApplicationException("Starting new session", ex);
-            FooterLabel.Text = $"New session Â· playable reset failed Â· {ex.Message}";
+            FooterLabel.Text = $"New session · playable reset failed · {ex.Message}";
         }
         finally
         {
@@ -1589,7 +1594,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            FooterLabel.Text = $"Session autosave failed Â· {ex.Message}";
+            FooterLabel.Text = $"Session autosave failed · {ex.Message}";
         }
     }
 
@@ -1771,7 +1776,7 @@ public partial class MainWindow : Window
             item.SetTaskTimestamps(dialog.StartedAt, dialog.EndedAt);
             UpdateTaskStartAvailability();
             MarkSessionChanged();
-            FooterLabel.Text = $"Updated timestamps Â· {item.DisplayName}";
+            FooterLabel.Text = $"Updated timestamps · {item.DisplayName}";
         }
         catch (Exception ex)
         {
@@ -1805,7 +1810,7 @@ public partial class MainWindow : Window
             SetBusy("Loading preview...");
             await _surface.LoadFileAsync(item.Path, _useAbsoluteHtmlHandler);
             _sourcePath = item.Path;
-            FooterLabel.Text = $"Loaded Â· {_sourcePath}";
+            FooterLabel.Text = $"Loaded · {_sourcePath}";
             previewLoaded = true;
         }
         catch (Exception ex)
@@ -1913,7 +1918,7 @@ public partial class MainWindow : Window
     }
 
     private void UpdateTrimRangeLabel() => TrimRangeLabel.Text =
-        $"{FormatTrimTime(_trimStart)} â€“ {FormatTrimTime(_trimEnd)}";
+        $"{FormatTrimTime(_trimStart)} – {FormatTrimTime(_trimEnd)}";
 
     private static string FormatTrimTime(double seconds) => TimeSpan.FromSeconds(Math.Max(0, seconds)).ToString(@"mm\:ss\.f");
 
@@ -1976,7 +1981,7 @@ public partial class MainWindow : Window
             await _surface.UnloadVideoPreviewAsync();
             await MoveTrimmedFileWithRetryAsync(temporaryPath, destinationPath);
             await ShowSavedVideoPreviewAsync(destinationPath);
-            FooterLabel.Text = $"Trimmed and saved Â· {destinationPath}";
+            FooterLabel.Text = $"Trimmed and saved · {destinationPath}";
         }
         catch (Exception ex)
         {
@@ -2091,7 +2096,7 @@ public partial class MainWindow : Window
         };
         foreach (var link in _redirectLinks)
         {
-            var item = new MenuItem { Header = $"{link.Host} Â· {link.Url}", ToolTip = link.Url, Tag = link.Url };
+            var item = new MenuItem { Header = $"{link.Host} · {link.Url}", ToolTip = link.Url, Tag = link.Url };
             item.Click += (_, _) => OpenRedirectUrl((string)item.Tag);
             menu.Items.Add(item);
         }
@@ -2228,7 +2233,7 @@ public partial class MainWindow : Window
                 RecordingTimerLabel.Text = FormatRecordingDuration(_recorder.Elapsed);
                 RecordingTimerLabel.Visibility = Visibility.Visible;
                 _recordingTimer.Start();
-                FooterLabel.Text = $"Recording Â· {fps} fps Â· quality {_recorder.EncoderQuality} Â· native 1080 X 1920 Â· " +
+                FooterLabel.Text = $"Recording · {fps} fps · quality {_recorder.EncoderQuality} · native 1080 X 1920 · " +
                     (_recorder.UsesHardwareEncoding ? "hardware encoder" : "software encoder");
                 SetBusy(null);
             }
@@ -2262,7 +2267,7 @@ public partial class MainWindow : Window
         {
             SetBusy("Finalizing MP4...");
             if (_surface is not null) await _surface.PausePageAsync();
-            FooterLabel.Text = $"Recording finished Â· {FormatRecordingDuration(recordingDuration)} Â· preparing MP4";
+            FooterLabel.Text = $"Recording finished · {FormatRecordingDuration(recordingDuration)} · preparing MP4";
             var completedFile = await _recorder.StopAsync();
             WriteRecordingPerformanceReport(recordingDuration);
             performanceReported = true;
@@ -2324,13 +2329,13 @@ public partial class MainWindow : Window
                 UpdateChecklistProgress();
             }
             await ShowSavedVideoPreviewAsync(destination);
-            FooterLabel.Text = $"Saved Â· {FormatRecordingDuration(recordingDuration)} Â· {destination}";
+            FooterLabel.Text = $"Saved · {FormatRecordingDuration(recordingDuration)} · {destination}";
             if (_dropboxLinkService.IsDropboxPath(destination))
                 StartDropboxFolderLinkSync(destination, _recordingChecklistItem);
         }
         catch (Exception ex)
         {
-            FooterLabel.Text = $"Recording failed Â· {FormatRecordingDuration(recordingDuration)}";
+            FooterLabel.Text = $"Recording failed · {FormatRecordingDuration(recordingDuration)}";
             ShowErrorDialog(ex, "Unable to finish recording");
         }
         finally
@@ -2585,32 +2590,31 @@ public partial class MainWindow : Window
         _ => MouseButtonType.Left
     };
 
-    private void InitializeAudioOutputs()
+    private async Task InitializeAudioOutputsAsync()
     {
         IReadOnlyList<AudioOutputDevice> devices;
+        var savedId = ReadAudioOutputPreference();
         try
         {
-            _loadingAudioOutputs = true;
-            devices = AudioOutputRouter.GetOutputDevices();
+            devices = await Task.Run(AudioOutputRouter.GetOutputDevices);
         }
         catch (Exception ex)
         {
+            if (_browserShutdown) return;
             _audioOutputRouterError = ex.Message;
-            AudioOutputBox.IsEnabled = true;
             AudioOutputBox.ItemsSource = new[] { new AudioOutputDevice(null, "Unable to scan audio devices") };
             AudioOutputBox.ToolTip = $"Could not enumerate Windows audio output devices: {ex.Message}";
+            AudioOutputBox.IsEnabled = true;
             return;
         }
-        finally { _loadingAudioOutputs = false; }
 
+        if (_browserShutdown) return;
         _loadingAudioOutputs = true;
         AudioOutputBox.ItemsSource = new[] { new AudioOutputDevice(null, "System default") }.Concat(devices).ToArray();
-        var savedId = ReadAudioOutputPreference();
         _selectedAudioOutput = devices.FirstOrDefault(device => string.Equals(device.Id, savedId, StringComparison.Ordinal))
             ?? (AudioOutputDevice)AudioOutputBox.Items[0];
         AudioOutputBox.SelectedItem = _selectedAudioOutput;
-        AudioOutputBox.IsEnabled = true;
-        _loadingAudioOutputs = false;
+        AudioOutputBox.IsEnabled = false;
 
         if (devices.Count == 0)
             AudioOutputBox.ToolTip = "Windows did not report any active audio output devices.";
@@ -2618,7 +2622,14 @@ public partial class MainWindow : Window
         _audioOutputRouter = new AudioOutputRouter();
         try
         {
-            _audioOutputRouter.SetOutputDevice(_selectedAudioOutput.Id);
+            var router = _audioOutputRouter;
+            var selectedId = _selectedAudioOutput.Id;
+            await Task.Run(() => router.SetOutputDevice(selectedId));
+            if (_browserShutdown)
+            {
+                router.Dispose();
+                return;
+            }
             _audioOutputRouterError = null;
             _audioOutputRefreshTimer.Start();
         }
@@ -2628,6 +2639,12 @@ public partial class MainWindow : Window
             AudioOutputBox.ToolTip = $"Audio devices were scanned, but Windows app routing could not be initialized: {ex.Message}";
             ShowCopyableErrorToast($"Windows app audio routing could not be initialized. {ex.Message}", ex.ToString());
         }
+        finally
+        {
+            _loadingAudioOutputs = false;
+            AudioOutputBox.IsEnabled = true;
+        }
+
     }
 
     private void AudioOutputBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2748,7 +2765,7 @@ public partial class MainWindow : Window
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 30% 20%,#5939b9,#17131f 60%);font:16px system-ui;color:white}.card{text-align:center;padding:32px}button{border:0;border-radius:999px;background:#fff;color:#35246f;padding:14px 24px;margin:6px;font-weight:700;font-size:16px}small{display:block;color:#c9bdf5;margin-top:20px}</style>
         <script>function playTestTone(){const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();g.gain.value=.12;o.frequency.value=440;o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+2.5);setTimeout(()=>c.close(),2800)}</script></head>
-        <body><div class="card"><h1>Make it move.</h1><button onclick="this.textContent='Nice!'">Try an interaction</button><button onclick="playTestTone()">Play 2.5s sound</button><small>Portrait HTML preview Â· 9:16</small></div></body></html>
+        <body><div class="card"><h1>Make it move.</h1><button onclick="this.textContent='Nice!'">Try an interaction</button><button onclick="playTestTone()">Play 2.5s sound</button><small>Portrait HTML preview · 9:16</small></div></body></html>
         """;
 }
 

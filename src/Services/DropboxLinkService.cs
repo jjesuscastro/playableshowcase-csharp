@@ -153,7 +153,25 @@ internal sealed class DropboxLinkService
         return await CreateOrGetFolderLinkAsync(localFilePath, null, CancellationToken.None);
     }
 
-    public bool IsDropboxPath(string localPath) => IsInsideCloudSyncRoot(localPath);
+    public bool IsDropboxPath(string localPath)
+    {
+        if (IsInsideCloudSyncRoot(localPath)) return true;
+
+        string fullPath;
+        try { fullPath = Path.GetFullPath(localPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
+
+        return ScanDropboxFolders().Any(workspace => IsPathInsideRoot(fullPath, workspace.LocalPath));
+    }
+
+    private static bool IsPathInsideRoot(string path, string root)
+    {
+        var normalizedRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return string.Equals(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), normalizedRoot,
+                   StringComparison.OrdinalIgnoreCase) ||
+               path.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+               path.StartsWith(normalizedRoot + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
 
     public async Task<string?> CreateOrGetFolderLinkAsync(string localFilePath, IProgress<string>? progress,
         CancellationToken cancellationToken)
@@ -308,7 +326,7 @@ internal sealed class DropboxLinkService
             await Task.Delay(TimeSpan.FromSeconds(seconds), cancellationToken);
         }
 
-        if (!TryGetDropboxSyncRoot(localFilePath, out _)) return null;
+        if (!IsDropboxPath(localFilePath)) return null;
         throw new TimeoutException("Dropbox has not finished syncing this video yet. The row will stay marked as syncing; retry after Dropbox finishes.");
     }
 
