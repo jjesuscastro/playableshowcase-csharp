@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.IO.Compression;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -15,7 +17,7 @@ namespace PlayableRecorder;
 
 internal sealed class DropboxLinkService
 {
-    private const string Scopes = "account_info.read files.metadata.read sharing.read sharing.write";
+    private const string Scopes = "account_info.read files.metadata.read files.content.read sharing.read sharing.write";
     private static readonly HttpClient Http = new();
     private static readonly string AppDataDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlayableRecorder");
@@ -28,6 +30,141 @@ internal sealed class DropboxLinkService
     ];
 
     public bool IsConnected => File.Exists(RefreshTokenPath);
+
+    public async Task<IReadOnlyList<string>> DownloadAndExtractTaskHtmlsAsync(int batchStart, int requestedStart,
+        int requestedEnd, string destination, IProgress<double?>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(RefreshTokenPath))
+            throw new InvalidOperationException("Connect Dropbox from the Dropbox menu before importing task HTMLs.");
+        var appKey = ReadAppKey();
+        if (string.IsNullOrWhiteSpace(appKey))
+            throw new InvalidOperationException("DROPBOX_APP_KEY was not found. Add it to the project .env file or publish configuration.");
+
+        var refreshToken = Encoding.UTF8.GetString(Unprotect(File.ReadAllBytes(RefreshTokenPath)));
+        using var tokenResponse = await SendWithRateLimitRetryAsync(() => new HttpRequestMessage(HttpMethod.Post,
+            "https://api.dropboxapi.com/oauth2/token")
+        {
+            Content = new FormUrlEncodedContent([
+                new("grant_type", "refresh_token"), new("refresh_token", refreshToken), new("client_id", appKey)])
+        }, cancellationToken);
+        var tokenText = await tokenResponse.Content.ReadAsStringAsync(cancellationToken);
+        if (!tokenResponse.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Dropbox token refresh failed: {tokenText}");
+        using var tokenJson = JsonDocument.Parse(tokenText);
+        var accessToken = tokenJson.RootElement.GetProperty("access_token").GetString()!;
+
+        var accountResponse = await PostApiAsync("users/get_current_account", accessToken, new { }, cancellationToken: cancellationToken);
+        using var account = JsonDocument.Parse(accountResponse);
+        var rootNamespaceId = account.RootElement.GetProperty("root_info").GetProperty("root_namespace_id").GetString();
+        var archivePath = $"/HPL Game Design/Internal Project/{batchStart}-{batchStart + 99}.zip";
+        using var response = await SendStreamingWithRateLimitRetryAsync(() =>
+        {
+            var downloadRequest = new HttpRequestMessage(HttpMethod.Post, "https://content.dropboxapi.com/2/files/download");
+            downloadRequest.Headers.Authorization = new("Bearer", accessToken);
+            downloadRequest.Headers.TryAddWithoutValidation("Dropbox-API-Arg", JsonSerializer.Serialize(new { path = archivePath }));
+            foreach (var header in CreatePathRootHeaders(true, rootNamespaceId))
+                downloadRequest.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            return downloadRequest;
+        }, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (error.Contains("files.content.read", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    "Dropbox has not enabled the files.content.read permission for this app. The app owner must enable it in the Dropbox App Console under Permissions and save the change. Then choose Dropbox → Reconnect Dropbox in Playable Showcase and approve the updated permissions.");
+            throw new InvalidOperationException($"Could not download {batchStart}-{batchStart + 99}.zip from Dropbox: {error}");
+        }
+
+        var temporaryDirectory = Path.Combine(AppDataDirectory, "ImportTemp");
+        Directory.CreateDirectory(temporaryDirectory);
+        var zipPath = Path.Combine(temporaryDirectory, $"{batchStart}-{batchStart + 99}.zip");
+        try
+        {
+            var totalBytes = response.Content.Headers.ContentLength;
+            await using (var source = await response.Content.ReadAsStreamAsync(cancellationToken))
+            await using (var file = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None,
+                             128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                var buffer = new byte[128 * 1024];
+                long downloadedBytes = 0;
+                int bytesRead;
+                while ((bytesRead = await source.ReadAsync(buffer, cancellationToken)) > 0)
+                {
+                    await file.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
+                    downloadedBytes += bytesRead;
+                    progress?.Report(totalBytes is > 0 ? Math.Min(1, downloadedBytes / (double)totalBytes.Value) : null);
+                }
+                progress?.Report(1);
+            }
+            return ExtractTaskHtmls(zipPath, requestedStart, requestedEnd, destination);
+        }
+        finally
+        {
+            if (File.Exists(zipPath)) File.Delete(zipPath);
+            CleanupLegacyTaskArchives();
+        }
+    }
+
+    private static async Task<HttpResponseMessage> SendStreamingWithRateLimitRetryAsync(
+        Func<HttpRequestMessage> createRequest, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            using var request = createRequest();
+            var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            var transient = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests ||
+                (int)response.StatusCode >= 500;
+            if (!transient || attempt >= 4) return response;
+
+            var retryAfter = response.Headers.RetryAfter?.Delta;
+            if (retryAfter is null && response.Headers.RetryAfter?.Date is DateTimeOffset retryDate)
+                retryAfter = retryDate - DateTimeOffset.UtcNow;
+            var delay = retryAfter ?? TimeSpan.FromSeconds(Math.Pow(2, attempt));
+            if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
+            if (delay > TimeSpan.FromMinutes(1)) delay = TimeSpan.FromMinutes(1);
+            response.Dispose();
+            await Task.Delay(delay, cancellationToken);
+        }
+    }
+
+    private static IReadOnlyList<string> ExtractTaskHtmls(string zipPath, int requestedStart, int requestedEnd,
+        string destination)
+    {
+        destination = Path.GetFullPath(destination);
+        Directory.CreateDirectory(destination);
+        using var archive = ZipFile.OpenRead(zipPath);
+        var taskNumberPattern = new Regex("(?:^|\\D)(\\d+)(?=\\D|$)", RegexOptions.Compiled);
+        var importedHtmls = new List<string>();
+        foreach (var entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name)) continue;
+            var isHtml = Path.GetExtension(entry.Name).Equals(".html", StringComparison.OrdinalIgnoreCase) ||
+                         Path.GetExtension(entry.Name).Equals(".htm", StringComparison.OrdinalIgnoreCase);
+            if (!isHtml) continue;
+            var taskNumberMatch = taskNumberPattern.Match(Path.GetFileNameWithoutExtension(entry.Name));
+            if (!taskNumberMatch.Success || !int.TryParse(taskNumberMatch.Groups[1].Value, out var taskNumber) ||
+                taskNumber < requestedStart || taskNumber > requestedEnd) continue;
+
+            var target = Path.Combine(destination, Path.GetFileName(entry.FullName));
+            entry.ExtractToFile(target, overwrite: true);
+            importedHtmls.Add(target);
+        }
+
+        return importedHtmls
+            .OrderBy(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private static void CleanupLegacyTaskArchives()
+    {
+        var legacyDirectory = Path.Combine(AppDataDirectory, "ImportedTaskHtml");
+        if (!Directory.Exists(legacyDirectory)) return;
+        foreach (var zipPath in Directory.EnumerateFiles(legacyDirectory, "*.zip", SearchOption.AllDirectories))
+            try { File.Delete(zipPath); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+    }
 
     private sealed record DropboxFolderMapping(string AccountId, string LocalFolderPath, string DropboxFolderPath, bool UseAccountRoot);
     private sealed record DropboxSearchMatch(string FilePath, string FolderPath, bool UseAccountRoot, long Size, string ContentHash);

@@ -407,11 +407,26 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(message))
         {
             BusyOverlay.Visibility = Visibility.Collapsed;
+            BusyProgressBar.Visibility = Visibility.Collapsed;
             return;
         }
 
         BusyText.Text = message;
+        BusyProgressBar.Visibility = Visibility.Collapsed;
         BusyOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void SetBusyProgress(double? progress)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetBusyProgress(progress));
+            return;
+        }
+
+        BusyProgressBar.Visibility = Visibility.Visible;
+        BusyProgressBar.IsIndeterminate = progress is null;
+        if (progress is double value) BusyProgressBar.Value = Math.Clamp(value * 100, 0, 100);
     }
 
     private void ShutdownBrowser()
@@ -698,6 +713,59 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void ImportDropboxTaskRange_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null) return;
+        var dialog = new TaskRangeDialog { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        var suggestedFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "PlayableRecorder", "HTMLs");
+        Directory.CreateDirectory(suggestedFolder);
+        var folderDialog = new OpenFolderDialog
+        {
+            Title = "Choose where to save the imported task HTMLs",
+            InitialDirectory = suggestedFolder
+        };
+        if (folderDialog.ShowDialog(this) != true) return;
+        if (!_dropboxLinkService.IsConnected)
+        {
+            MessageBox.Show(this, "Connect Dropbox from the Dropbox menu, then run the import again.",
+                "Dropbox is not connected", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        try
+        {
+            var knownPaths = _checklist.Select(item => item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var imported = new List<HtmlChecklistItem>();
+            var firstBatch = ((dialog.StartTask - 1) / 100) * 100 + 1;
+            var lastBatch = ((dialog.EndTask - 1) / 100) * 100 + 1;
+            for (var batch = firstBatch; batch <= lastBatch; batch += 100)
+            {
+                SetBusy($"Downloading Dropbox tasks {batch}-{batch + 99}...");
+                SetBusyProgress(null);
+                var progress = new Progress<double?>(SetBusyProgress);
+                var htmlPaths = await _dropboxLinkService.DownloadAndExtractTaskHtmlsAsync(
+                    batch, dialog.StartTask, dialog.EndTask, folderDialog.FolderName, progress);
+                foreach (var path in htmlPaths.Where(knownPaths.Add)) imported.Add(new HtmlChecklistItem(path));
+            }
+
+            foreach (var item in imported) _checklist.Add(item);
+            UpdateChecklistProgress();
+            if (ChecklistList.SelectedItem is null && _checklist.Count > 0)
+                ChecklistList.SelectedItem = ChecklistList.Items[0];
+            FooterLabel.Text = imported.Count == 0
+                ? "No new task HTMLs found in that range"
+                : $"Imported {imported.Count} task HTML{(imported.Count == 1 ? "" : "s")} from Dropbox";
+            ShowToast(imported.Count == 0 ? "No new HTMLs were found in that task range." : $"Added {imported.Count} task HTMLs to the showcase.");
+        }
+        catch (Exception ex)
+        {
+            ShowErrorDialog(ex, "Unable to import task HTMLs from Dropbox");
+        }
+        finally { SetBusy(null); }
+    }
+
     private async void LocalHtmlFileMode_Click(object sender, RoutedEventArgs e) =>
         await SetHtmlLoadingModeAsync(useAbsoluteHandler: false);
 
@@ -880,6 +948,7 @@ public partial class MainWindow : Window
             if (_dropboxLinkSyncs.TryGetValue(item, out var previous)) previous.Cancel();
             item.SetDropboxSyncing();
             MarkSessionChanged();
+            UpdateTimestampActionAvailability();
         }
 
         var cancellation = new CancellationTokenSource();
@@ -918,6 +987,7 @@ public partial class MainWindow : Window
         {
             if (item is not null && IsCurrentDropboxSync(item, cancellation)) _dropboxLinkSyncs.Remove(item);
             cancellation.Dispose();
+            UpdateTimestampActionAvailability();
         }
     }
 
@@ -1030,6 +1100,25 @@ public partial class MainWindow : Window
         CopySheetsInformationButton.IsEnabled = _checklist.Count > 0;
         CopyTimestampsButton.IsEnabled = enabled;
         EditTimestampsButton.IsEnabled = enabled;
+        RetryDropboxLinkButton.IsEnabled = _recorder is null && ChecklistList.SelectedItem is HtmlChecklistItem item &&
+            !item.DropboxSyncInProgress && !item.DropboxLinkReady &&
+            item.SavedVideoPaths.Any(path => File.Exists(path) && _dropboxLinkService.IsDropboxPath(path));
+    }
+
+    private void RetryDropboxLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder is not null || ChecklistList.SelectedItem is not HtmlChecklistItem item) return;
+        var paths = item.SavedVideoPaths
+            .Where(path => File.Exists(path) && _dropboxLinkService.IsDropboxPath(path))
+            .ToArray();
+        if (paths.Length == 0)
+        {
+            ShowToast("No saved video was found inside a detected Dropbox folder.", warning: true);
+            UpdateTimestampActionAvailability();
+            return;
+        }
+        StartDropboxFolderLinkSync(paths, item);
+        UpdateTimestampActionAvailability();
     }
 
     private void SessionMetadata_Changed(object? sender, RoutedEventArgs e) => MarkSessionChanged();

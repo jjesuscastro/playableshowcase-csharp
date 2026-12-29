@@ -57,6 +57,8 @@
         </MenuItem>
       </MenuItem>
       <MenuItem Header="_Dropbox">
+        <MenuItem Header="Import task range from Dropbox..." Click="ImportDropboxTaskRange_Click" />
+        <Separator Style="{StaticResource AccentMenuSeparatorStyle}" />
         <MenuItem Header="Scan for Dropbox folders" Click="ScanDropboxFolders_Click" />
         <MenuItem x:Name="ConnectDropboxMenuItem" Header="Connect Dropbox..." Click="ConnectDropbox_Click" />
         <MenuItem x:Name="DisconnectDropboxMenuItem" Header="Disconnect Dropbox" Click="DisconnectDropbox_Click" Visibility="Collapsed" />
@@ -136,6 +138,7 @@
               <Button x:Name="EditTimestampsButton" Grid.Column="1" Content="Edit selected" Click="EditTimestamps_Click" IsEnabled="False" Margin="3,0,0,0" Padding="8,7" FontSize="11" Height="34" HorizontalAlignment="Stretch" />
             </Grid>
             <Button x:Name="CopySheetsInformationButton" Content="Copy sheets information" Click="CopySheetsInformation_Click" IsEnabled="False" Padding="8,7" FontSize="11" Height="34" HorizontalAlignment="Stretch" />
+            <Button x:Name="RetryDropboxLinkButton" Content="Retry Dropbox link" Click="RetryDropboxLink_Click" IsEnabled="False" Padding="8,7" FontSize="11" Height="34" Margin="0,6,0,0" HorizontalAlignment="Stretch" ToolTip="Retry Dropbox upload lookup and folder-link creation for the selected HTML" />
           </StackPanel>
         </Grid>
       </Border>
@@ -299,7 +302,7 @@
       </Grid.Triggers>
       <Border HorizontalAlignment="Center" VerticalAlignment="Center" Background="#FF171A23"
               BorderBrush="#FF303646" BorderThickness="1" CornerRadius="12" Padding="20,16"
-              MinWidth="250">
+              MinWidth="290">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <Grid Width="28" Height="28" Margin="0,0,13,0">
             <Ellipse Stroke="#FF353A49" StrokeThickness="3" />
@@ -314,6 +317,9 @@
             <TextBlock Text="WORKING" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />
             <TextBlock x:Name="BusyText" Text="Please wait..." FontSize="13" FontWeight="SemiBold"
                        Foreground="#FFF1F2F6" Margin="0,3,0,0" />
+            <ProgressBar x:Name="BusyProgressBar" Height="5" Width="220" Margin="0,8,0,0"
+                         Minimum="0" Maximum="100" Visibility="Collapsed"
+                         Background="#FF303541" Foreground="{StaticResource AccentBrush}" />
           </StackPanel>
         </StackPanel>
       </Border>

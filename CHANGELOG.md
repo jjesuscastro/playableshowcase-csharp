@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.0.3 - 2026-12-29
+
+- Added a Dropbox task-range importer that downloads the matching 100-task ZIP archives, extracts them locally, and adds HTMLs in the requested range to the showcase.
+- Prompts for an import destination and places only matching task HTMLs together directly in that folder with their original filenames.
+- Streams ZIP downloads with progress reporting and deletes each downloaded ZIP after extraction.
+
 ## v3.0.0 - 2026-12-24
 
 - Added Dropbox connection and a folder scan that detects Dropbox sync roots, including team folders.
