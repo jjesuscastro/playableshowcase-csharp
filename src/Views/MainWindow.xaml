@@ -185,9 +185,14 @@
             <ComboBoxItem Content="Mouse input" />
             <ComboBoxItem Content="Touch input + pinch wheel" />
           </ComboBox>
-          <Button x:Name="AutoScrollButton" Grid.Row="1" Content="Auto scroll" Click="AutoScroll_Click"
-                  Padding="8,3" FontSize="9" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,2,0"
-                  ToolTip="Upward touch-drag scrolling at 70 px/s; resets every 300 px" />
+          <StackPanel Grid.Row="1" Orientation="Vertical" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,2,0">
+            <Button x:Name="AutoScrollButton" Content="Auto scroll" Click="AutoScroll_Click"
+                    Padding="8,3" FontSize="9" HorizontalAlignment="Right"
+                    ToolTip="Upward touch-drag scrolling at 70 px/s; resets every 300 px" />
+            <Button x:Name="RotatePreviewButton" Content="Rotate to landscape" Click="RotatePreview_Click"
+                    Padding="8,3" FontSize="9" HorizontalAlignment="Right" Margin="0,5,0,0" IsEnabled="False"
+                    ToolTip="Switch the preview and recording between portrait and landscape" />
+          </StackPanel>
           <StackPanel x:Name="VideoTrimPanel" Grid.Row="2" Visibility="Collapsed" Margin="2,8,2,0">
             <DockPanel Margin="0,0,0,2">
               <TextBlock Text="TRIM RANGE" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" />

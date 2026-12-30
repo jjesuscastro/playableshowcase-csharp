@@ -29,6 +29,7 @@ internal static class TemporaryFileCleaner
             Path.Combine(localRoot, "audio-output-device.txt"),
             Path.Combine(localRoot, "html-loading-mode.txt"),
             Path.Combine(localRoot, "default-video-save-folder.txt"),
+            Path.Combine(localRoot, "dropbox-html-save-folder.txt"),
             Path.Combine(localRoot, "temporary-recording-folder.txt"),
             Path.Combine(localRoot, "dropbox-refresh-token.bin"),
             Path.Combine(localRoot, "dropbox-folder-mappings.json"),

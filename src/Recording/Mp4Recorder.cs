@@ -83,16 +83,14 @@ internal sealed class Mp4Recorder : IDisposable
     }
 
     public static async Task<Mp4Recorder> CreateAsync(
-        uint browserProcessId, int fps, SharedVideoFrame firstFrame)
+        uint browserProcessId, int fps, int width, int height, SharedVideoFrame firstFrame)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
             throw new PlatformNotSupportedException("HTML audio process-loopback capture requires Windows 10 version 2004 or later.");
 
-        const int width = CefHtmlSurface.Width;
-        const int height = CefHtmlSurface.Height;
         var frameByteCount = checked(width * height * 4);
         if (firstFrame.Length < frameByteCount)
-            throw new ArgumentException("The initial browser frame is smaller than the 1080×1920 capture surface.", nameof(firstFrame));
+            throw new ArgumentException($"The initial browser frame is smaller than the {width}×{height} capture surface.", nameof(firstFrame));
 
         const int encoderQuality = DefaultEncoderQuality;
         var workDir = RecordingTempStorage.CreateWorkingDirectory();

@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.0.5 - 2026-12-31
+
+- Added a preview orientation toggle for portrait and landscape recording, with a confirmation before switching to landscape.
+- Removed Picture in Picture and playback-speed options from the video controls.
+- Remembered the last destination folder used for Dropbox HTML imports.
+
 ## v3.0.4 - 2026-12-30
 
 - Added paced two-finger pinch gestures from the mouse wheel in Touch input mode, allowing pinch-only playables to zoom from the desktop preview.

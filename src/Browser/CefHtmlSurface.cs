@@ -16,15 +16,22 @@ namespace PlayableRecorder;
 
 internal sealed class CefHtmlSurface : IDisposable
 {
-    public const int Width = 1080;
-    public const int Height = 1920;
-    public const int PreviewWidth = Width / 2;
-    public const int PreviewHeight = Height / 2;
-    public const int ViewportWidth = 360;
-    public const int ViewportHeight = 640;
-    // A 360x640 logical phone viewport rendered at 3x for 1080x1920 capture.
+    private const int PortraitWidth = 1080;
+    private const int PortraitHeight = 1920;
+    private const int PortraitViewportWidth = 360;
+    private const int PortraitViewportHeight = 640;
+    public const int DefaultPreviewWidth = PortraitWidth / 2;
+    public const int DefaultPreviewHeight = PortraitHeight / 2;
+    // A 360x640 or 640x360 logical viewport rendered at 3x for capture.
     public const float DeviceScaleFactor = 3;
-    private const int FrameByteCount = Width * Height * 4;
+    public int Width => _landscape ? PortraitHeight : PortraitWidth;
+    public int Height => _landscape ? PortraitWidth : PortraitHeight;
+    public int PreviewWidth => Width / 2;
+    public int PreviewHeight => Height / 2;
+    public int ViewportWidth => _landscape ? PortraitViewportHeight : PortraitViewportWidth;
+    public int ViewportHeight => _landscape ? PortraitViewportWidth : PortraitViewportHeight;
+    public bool IsLandscape => _landscape;
+    private int FrameByteCount => Width * Height * 4;
     private static string VideoPreviewTempDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "PlayableRecorder", "temp", "video-preview");
@@ -36,7 +43,9 @@ internal sealed class CefHtmlSurface : IDisposable
     private long _paintCopyTicks;
     private long _previewCopyCount;
     private long _previewCopyTicks;
-    private readonly byte[] _previewBuffer = new byte[PreviewWidth * PreviewHeight * 4];
+    private byte[] _previewBuffer = new byte[DefaultPreviewWidth * DefaultPreviewHeight * 4];
+    private volatile bool _landscape;
+    private TaskCompletionSource? _orientationFrameReady;
     private string? _videoPreviewHtmlPath;
     private readonly HashSet<string> _temporaryVideoPreviewHtmlPaths = [];
     private readonly Queue<int> _pendingPinchZooms = new();
@@ -53,7 +62,6 @@ internal sealed class CefHtmlSurface : IDisposable
     private bool _autoScrollTouchActive;
     private float _autoScrollTouchY;
     private long _autoScrollTouchCycle = -1;
-    private const float AutoScrollTouchStartY = ViewportHeight / 2f;
     private const double AutoScrollTouchSegmentDistance = 300;
     public event Action<SharedVideoFrame>? FramePainted;
     public event Action<string, string>? NavigationBlocked;
@@ -103,7 +111,7 @@ internal sealed class CefHtmlSurface : IDisposable
         Directory.CreateDirectory(VideoPreviewTempDirectory);
         var previewPath = Path.Combine(VideoPreviewTempDirectory, $"preview-{Guid.NewGuid():N}.html");
         var encodedVideoUri = System.Net.WebUtility.HtmlEncode(new Uri(fullPath, UriKind.Absolute).AbsoluteUri);
-        var html = $$$"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08090c;color:#d3d6df;font:14px Segoe UI, sans-serif}video{display:block;width:100%;height:100%;object-fit:contain}#status{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}</style></head><body><video id="saved" controls playsinline src="{{{encodedVideoUri}}}"></video><div id="status">Loading saved video...</div><script>const v=document.getElementById('saved'),s=document.getElementById('status');v.addEventListener('loadeddata',()=>s.remove());v.addEventListener('error',()=>{s.textContent='Video failed to load (media error '+(v.error?.code??'unknown')+').';console.error('Saved video preview failed',v.error);});window.trimPreview={duration:()=>v.duration||0,seek:t=>{v.pause();v.currentTime=Math.max(0,Math.min(v.duration||0,t));},play:(a,b)=>{v.pause();v.currentTime=a;v.play();v.ontimeupdate=()=>{if(v.currentTime>=b){v.pause();v.ontimeupdate=null;}};}};</script></body></html>""";
+        var html = $$$"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08090c;color:#d3d6df;font:14px Segoe UI, sans-serif}video{display:block;width:100%;height:100%;object-fit:contain}#status{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}</style></head><body><video id="saved" controls controlslist="nofullscreen noplaybackrate nodownload noremoteplayback" disablepictureinpicture playsinline src="{{{encodedVideoUri}}}"></video><div id="status">Loading saved video...</div><script>const v=document.getElementById('saved'),s=document.getElementById('status');v.addEventListener('loadeddata',()=>s.remove());v.addEventListener('error',()=>{s.textContent='Video failed to load (media error '+(v.error?.code??'unknown')+').';console.error('Saved video preview failed',v.error);});window.trimPreview={duration:()=>v.duration||0,seek:t=>{v.pause();v.currentTime=Math.max(0,Math.min(v.duration||0,t));},play:(a,b)=>{v.pause();v.currentTime=a;v.play();v.ontimeupdate=()=>{if(v.currentTime>=b){v.pause();v.ontimeupdate=null;}};}};</script></body></html>""";
 
         try
         {
@@ -166,6 +174,24 @@ internal sealed class CefHtmlSurface : IDisposable
     public async Task WaitForFrameAsync()
     {
         await _firstFrame.Task.WaitAsync(TimeSpan.FromSeconds(15));
+    }
+
+    public async Task SetLandscapeAsync(bool landscape)
+    {
+        if (_landscape == landscape) return;
+        await InitializeAsync();
+        SetAutoScroll(false, _autoScrollSpeed);
+        _landscape = landscape;
+        _previewBuffer = new byte[PreviewWidth * PreviewHeight * 4];
+        _lastCopiedPreviewSequence = -1;
+        var frameReady = _orientationFrameReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Cef.UIThreadTaskFactory.StartNew(() =>
+        {
+            _browser.DeviceScaleFactor = DeviceScaleFactor;
+            _browser.Size = new System.Drawing.Size(ViewportWidth, ViewportHeight);
+        });
+        await frameReady.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        if (ReferenceEquals(_orientationFrameReady, frameReady)) _orientationFrameReady = null;
     }
 
     public async Task ReloadAsync(bool clearSessionStorage)
@@ -274,7 +300,7 @@ internal sealed class CefHtmlSurface : IDisposable
             _autoScrollStartedAt = Stopwatch.GetTimestamp();
             _autoScrollTouchActive = false;
             _autoScrollTouchCycle = -1;
-            _autoScrollTouchY = AutoScrollTouchStartY;
+            _autoScrollTouchY = ViewportHeight / 2f;
             _autoScrollTimer.Start();
             return;
         }
@@ -293,19 +319,19 @@ internal sealed class CefHtmlSurface : IDisposable
         var phaseSeconds = elapsedSeconds % cycleSeconds;
         if (_autoScrollTouchActive && cycle != _autoScrollTouchCycle)
         {
-            _autoScrollTouchY = (float)(AutoScrollTouchStartY - AutoScrollTouchSegmentDistance);
+            _autoScrollTouchY = (float)(ViewportHeight / 2d - AutoScrollTouchSegmentDistance);
             SendAutoScrollTouchEvent(TouchEventType.Released, _autoScrollTouchY);
             _autoScrollTouchActive = false;
         }
 
         if (!_autoScrollTouchActive)
         {
-            SendAutoScrollTouchEvent(TouchEventType.Pressed, AutoScrollTouchStartY);
+            SendAutoScrollTouchEvent(TouchEventType.Pressed, ViewportHeight / 2f);
             _autoScrollTouchActive = true;
             _autoScrollTouchCycle = cycle;
         }
 
-        var y = (float)(AutoScrollTouchStartY - _autoScrollSpeed * phaseSeconds);
+        var y = (float)(ViewportHeight / 2d - _autoScrollSpeed * phaseSeconds);
         if (Math.Abs(y - _autoScrollTouchY) >= 0.5f)
         {
             _autoScrollTouchY = y;
@@ -548,6 +574,7 @@ internal sealed class CefHtmlSurface : IDisposable
         }
         previousFrame?.Dispose();
         _firstFrame.TrySetResult();
+        _orientationFrameReady?.TrySetResult();
         try { FramePainted?.Invoke(frame); }
         finally { frame.Dispose(); }
     }

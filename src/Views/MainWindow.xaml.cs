@@ -81,7 +81,7 @@ public partial class MainWindow : Window
     private bool _autoScrollEnabled;
     private MouseButtonType _previewCapturedButton;
     private CefHtmlSurface? _surface;
-    private readonly WriteableBitmap _previewBitmap = new(CefHtmlSurface.PreviewWidth, CefHtmlSurface.PreviewHeight, 96, 96, PixelFormats.Bgra32, null);
+    private WriteableBitmap _previewBitmap = null!;
     private DispatcherTimer? _previewTimer;
     private DispatcherTimer? _toastTimer;
     private DispatcherTimer? _previewCtaBannerTimer;
@@ -128,6 +128,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _previewBitmap = new WriteableBitmap(CefHtmlSurface.DefaultPreviewWidth,
+            CefHtmlSurface.DefaultPreviewHeight, 96, 96, PixelFormats.Bgra32, null);
         UpdateDropboxMenuItem();
         SourceInitialized += MainWindow_SourceInitialized;
         _timestampCopyFeedbackTimer.Tick += (_, _) => RestoreTimestampCopyFeedback();
@@ -323,6 +325,7 @@ public partial class MainWindow : Window
             _cefStarted = true;
 
             _surface = new CefHtmlSurface();
+            RotatePreviewButton.IsEnabled = true;
             _surface.FramePainted += Surface_FramePainted;
             _surface.NavigationBlocked += ShowBlockedToast;
             BrowserPreview.Source = _previewBitmap;
@@ -386,6 +389,39 @@ public partial class MainWindow : Window
             ? (Brush)FindResource("AccentBrush")
             : new SolidColorBrush(Color.FromRgb(242, 243, 247));
         _surface?.SetAutoScroll(_autoScrollEnabled, 70);
+    }
+
+    private async void RotatePreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (_surface is null || _recorder is not null) return;
+        var landscape = !_surface.IsLandscape;
+        if (landscape && MessageBox.Show(this,
+                "Use landscape only for HTMLs designed for landscape or that require it. Other playables may be cropped or laid out incorrectly. Switch to landscape?",
+                "Switch to landscape", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+        RotatePreviewButton.IsEnabled = false;
+        _previewTimer?.Stop();
+        ResetAutoScroll();
+        try
+        {
+            await _surface.SetLandscapeAsync(landscape);
+            _previewBitmap = new WriteableBitmap(_surface.PreviewWidth, _surface.PreviewHeight,
+                96, 96, PixelFormats.Bgra32, null);
+            BrowserPreview.Source = _previewBitmap;
+            PreviewFrame.Width = landscape ? 680 : 382;
+            PreviewFrame.Height = landscape ? 382 : 680;
+            RotatePreviewButton.Content = landscape ? "Rotate to portrait" : "Rotate to landscape";
+            FooterLabel.Text = landscape ? "Preview orientation · landscape" : "Preview orientation · portrait";
+        }
+        catch (Exception ex)
+        {
+            ShowErrorDialog(ex, "Unable to rotate the preview");
+        }
+        finally
+        {
+            _previewTimer?.Start();
+            RotatePreviewButton.IsEnabled = _surface is not null && _recorder is null;
+        }
     }
 
     private void ResetAutoScroll()
@@ -721,10 +757,11 @@ public partial class MainWindow : Window
         var suggestedFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "PlayableRecorder", "HTMLs");
         Directory.CreateDirectory(suggestedFolder);
+        var rememberedFolder = GetDropboxHtmlSaveFolder();
         var folderDialog = new OpenFolderDialog
         {
             Title = "Choose where to save the imported task HTMLs",
-            InitialDirectory = suggestedFolder
+            InitialDirectory = Directory.Exists(rememberedFolder) ? rememberedFolder : suggestedFolder
         };
         if (folderDialog.ShowDialog(this) != true) return;
         if (!_dropboxLinkService.IsConnected)
@@ -733,6 +770,8 @@ public partial class MainWindow : Window
                 "Dropbox is not connected", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+
+        SaveDropboxHtmlSaveFolder(folderDialog.FolderName);
 
         try
         {
@@ -815,6 +854,35 @@ public partial class MainWindow : Window
     private static string DefaultVideoSaveFolderPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "PlayableRecorder", "default-video-save-folder.txt");
+
+    private static string DropboxHtmlSaveFolderPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PlayableRecorder", "dropbox-html-save-folder.txt");
+
+    private static string GetDropboxHtmlSaveFolder()
+    {
+        try
+        {
+            var folder = File.ReadAllText(DropboxHtmlSaveFolderPath).Trim();
+            if (Directory.Exists(folder)) return folder;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "PlayableRecorder", "HTMLs");
+    }
+
+    private static void SaveDropboxHtmlSaveFolder(string folder)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(DropboxHtmlSaveFolderPath)!);
+            File.WriteAllText(DropboxHtmlSaveFolderPath, Path.GetFullPath(folder));
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
 
     private void ChooseDefaultVideoSaveFolder_Click(object sender, RoutedEventArgs e)
     {
@@ -2283,6 +2351,7 @@ public partial class MainWindow : Window
                 ResetAutoScroll();
                 var fps = FrameRateBox.SelectedIndex == 0 ? 30 : 60;
                 _recordingFps = fps;
+                RotatePreviewButton.IsEnabled = false;
                 _surface.ResetPerformanceMetrics();
                 await _surface.SetFrameRateAsync(fps);
                 ResumePlayable();
@@ -2299,7 +2368,8 @@ public partial class MainWindow : Window
                 using var firstFrame = _surface.GetLatestFrame()
                     ?? throw new InvalidOperationException("The HTML surface has not rendered its first frame yet.");
                 SetBusy("Starting recording...");
-                _recorder = await Mp4Recorder.CreateAsync((uint)Environment.ProcessId, fps, firstFrame);
+                _recorder = await Mp4Recorder.CreateAsync((uint)Environment.ProcessId, fps,
+                    _surface.Width, _surface.Height, firstFrame);
                 UpdateTaskStartAvailability();
                 if (_recordingChecklistItem is { } item)
                 {
@@ -2322,7 +2392,7 @@ public partial class MainWindow : Window
                 RecordingTimerLabel.Text = FormatRecordingDuration(_recorder.Elapsed);
                 RecordingTimerLabel.Visibility = Visibility.Visible;
                 _recordingTimer.Start();
-                FooterLabel.Text = $"Recording · {fps} fps · quality {_recorder.EncoderQuality} · native 1080 X 1920 · " +
+                FooterLabel.Text = $"Recording · {fps} fps · quality {_recorder.EncoderQuality} · native {_surface.Width} X {_surface.Height} · " +
                     (_recorder.UsesHardwareEncoding ? "hardware encoder" : "software encoder");
                 SetBusy(null);
             }
@@ -2331,6 +2401,7 @@ public partial class MainWindow : Window
                 SetBusy(null);
                 _recorder?.Dispose();
                 _recorder = null;
+                RotatePreviewButton.IsEnabled = _surface is not null;
                 if (_surface is not null) await _surface.SetFrameRateAsync(30);
                 UpdateTaskStartAvailability();
                 _recordingChecklistItem = null;
@@ -2445,6 +2516,7 @@ public partial class MainWindow : Window
             RecordButton.Content = "Record";
             RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
             RecordButton.IsEnabled = true;
+            RotatePreviewButton.IsEnabled = _surface is not null;
             RecordingTimerLabel.Visibility = Visibility.Collapsed;
         }
     }
@@ -2659,9 +2731,11 @@ public partial class MainWindow : Window
     {
         var width = Math.Max(1, BrowserPreview.ActualWidth);
         var height = Math.Max(1, BrowserPreview.ActualHeight);
+        var viewportWidth = _surface?.ViewportWidth ?? 360;
+        var viewportHeight = _surface?.ViewportHeight ?? 640;
         return (
-            Math.Clamp((int)(point.X / width * CefHtmlSurface.ViewportWidth), 0, CefHtmlSurface.ViewportWidth - 1),
-            Math.Clamp((int)(point.Y / height * CefHtmlSurface.ViewportHeight), 0, CefHtmlSurface.ViewportHeight - 1));
+            Math.Clamp((int)(point.X / width * viewportWidth), 0, viewportWidth - 1),
+            Math.Clamp((int)(point.Y / height * viewportHeight), 0, viewportHeight - 1));
     }
 
     private static CefEventFlags GetModifiers()
