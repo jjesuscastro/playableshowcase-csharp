@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.0.4 - 2026-12-30
+
+- Added paced two-finger pinch gestures from the mouse wheel in Touch input mode, allowing pinch-only playables to zoom from the desktop preview.
+
 ## v3.0.3 - 2026-12-29
 
 - Added a Dropbox task-range importer that downloads the matching 100-task ZIP archives, extracts them locally, and adds HTMLs in the requested range to the showcase.

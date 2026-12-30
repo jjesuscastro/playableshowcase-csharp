@@ -183,7 +183,7 @@
                     SelectionChanged="PreviewInputMode_SelectionChanged"
                     ToolTip="Choose how preview interactions reach the playable">
             <ComboBoxItem Content="Mouse input" />
-            <ComboBoxItem Content="Touch input" />
+            <ComboBoxItem Content="Touch input + pinch wheel" />
           </ComboBox>
           <Button x:Name="AutoScrollButton" Grid.Row="1" Content="Auto scroll" Click="AutoScroll_Click"
                   Padding="8,3" FontSize="9" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,2,0"

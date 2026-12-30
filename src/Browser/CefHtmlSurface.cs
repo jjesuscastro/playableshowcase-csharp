@@ -39,6 +39,9 @@ internal sealed class CefHtmlSurface : IDisposable
     private readonly byte[] _previewBuffer = new byte[PreviewWidth * PreviewHeight * 4];
     private string? _videoPreviewHtmlPath;
     private readonly HashSet<string> _temporaryVideoPreviewHtmlPaths = [];
+    private readonly Queue<int> _pendingPinchZooms = new();
+    private readonly CancellationTokenSource _pinchZoomCancellation = new();
+    private bool _pinchZoomRunning;
     private readonly TaskCompletionSource _browserInitialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _firstFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ChromiumWebBrowser _browser;
@@ -363,12 +366,12 @@ internal sealed class CefHtmlSurface : IDisposable
             _browser.GetBrowser().GetHost().SendMouseMoveEvent(x, y, false, modifiers);
     }
 
-    public void SendPreviewTouch(TouchEventType type, int x, int y)
+    public void SendPreviewTouch(TouchEventType type, int x, int y, int id = 1)
     {
         if (!_browser.IsBrowserInitialized) return;
         _browser.GetBrowser().GetHost().SendTouchEvent(new TouchEvent
         {
-            Id = 1,
+            Id = id,
             X = x,
             Y = y,
             PointerType = PointerType.Touch,
@@ -377,6 +380,74 @@ internal sealed class CefHtmlSurface : IDisposable
             Modifiers = CefEventFlags.None
         });
     }
+
+    public void SendPinchZoom(int x, int y, int wheelDelta)
+    {
+        if (!_browser.IsBrowserInitialized || wheelDelta == 0) return;
+
+        _pendingPinchZooms.Enqueue(Math.Sign(wheelDelta) * Math.Clamp(Math.Abs(wheelDelta), 30, 360));
+        if (!_pinchZoomRunning)
+            _ = RunPinchZoomQueueAsync(x, y);
+    }
+
+    private async Task RunPinchZoomQueueAsync(int x, int y)
+    {
+        _pinchZoomRunning = true;
+        try
+        {
+            while (_pendingPinchZooms.TryDequeue(out var wheelDelta) && _browser.IsBrowserInitialized)
+            {
+                var halfStart = 16f;
+                var notches = Math.Clamp(Math.Abs(wheelDelta) / 120f, 0.25f, 3f);
+                var halfEnd = Math.Clamp(halfStart + Math.Sign(wheelDelta) * 28f * notches, 3f, 64f);
+                var centerX = Math.Clamp(x, 68, ViewportWidth - 68);
+                var centerY = Math.Clamp(y, 68, ViewportHeight - 68);
+                var host = _browser.GetBrowser().GetHost();
+                var pressed = false;
+                try
+                {
+                    SendPinchFinger(host, TouchEventType.Pressed, 2, centerX - halfStart, centerY);
+                    SendPinchFinger(host, TouchEventType.Pressed, 3, centerX + halfStart, centerY);
+                    pressed = true;
+                    await Task.Delay(34, _pinchZoomCancellation.Token);
+                    for (var step = 1; step <= 5; step++)
+                    {
+                        var half = halfStart + (halfEnd - halfStart) * step / 5f;
+                        SendPinchFinger(host, TouchEventType.Moved, 2, centerX - half, centerY);
+                        SendPinchFinger(host, TouchEventType.Moved, 3, centerX + half, centerY);
+                        await Task.Delay(34, _pinchZoomCancellation.Token);
+                    }
+                }
+                finally
+                {
+                    if (pressed && _browser.IsBrowserInitialized)
+                    {
+                        SendPinchFinger(host, TouchEventType.Released, 2, centerX - halfEnd, centerY);
+                        SendPinchFinger(host, TouchEventType.Released, 3, centerX + halfEnd, centerY);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            _pinchZoomRunning = false;
+            if (_pendingPinchZooms.Count > 0 && _browser.IsBrowserInitialized && !_pinchZoomCancellation.IsCancellationRequested)
+                _ = RunPinchZoomQueueAsync(x, y);
+        }
+    }
+
+    private static void SendPinchFinger(IBrowserHost host, TouchEventType type, int id, float x, float y) =>
+        host.SendTouchEvent(new TouchEvent
+        {
+            Id = id,
+            X = x,
+            Y = y,
+            PointerType = PointerType.Touch,
+            Type = type,
+            Pressure = type == TouchEventType.Released ? 0 : 0.5f,
+            Modifiers = CefEventFlags.None
+        });
 
     public void SendMouseLeave()
     {
@@ -483,6 +554,8 @@ internal sealed class CefHtmlSurface : IDisposable
 
     public void Dispose()
     {
+        _pinchZoomCancellation.Cancel();
+        _pinchZoomCancellation.Dispose();
         _autoScrollTimer.Stop();
         _autoScrollTimer.Tick -= AutoScrollTimer_Tick;
         ReleaseAutoScrollTouch();

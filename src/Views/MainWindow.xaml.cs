@@ -2591,7 +2591,10 @@ public partial class MainWindow : Window
     private void BrowserPreview_MouseWheel(object sender, MouseWheelEventArgs e)
     {
         var (x, y) = GetBrowserPoint(e.GetPosition(BrowserPreview));
-        _surface?.SendMouseWheel(x, y, e.Delta, GetModifiers());
+        if (_previewUsesTouchInput)
+            _surface?.SendPinchZoom(x, y, e.Delta);
+        else
+            _surface?.SendMouseWheel(x, y, e.Delta, GetModifiers());
         e.Handled = true;
     }
 
