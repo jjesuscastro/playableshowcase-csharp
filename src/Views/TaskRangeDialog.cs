@@ -9,11 +9,15 @@ namespace PlayableRecorder;
 
 internal sealed class TaskRangeDialog : Window
 {
-    private readonly TextBox _start = CreateRangeTextBox("1");
-    private readonly TextBox _end = CreateRangeTextBox("100");
+    private readonly TextBox _selection = CreateRangeTextBox("1-100");
+    private readonly TextBlock _summary = new()
+    {
+        FontSize = 12,
+        Foreground = new SolidColorBrush(Color.FromRgb(146, 153, 170)),
+        Margin = new Thickness(0, 8, 0, 0)
+    };
 
-    public int StartTask { get; private set; }
-    public int EndTask { get; private set; }
+    public IReadOnlyList<int> SelectedTasks { get; private set; } = [];
 
     public TaskRangeDialog()
     {
@@ -38,22 +42,27 @@ internal sealed class TaskRangeDialog : Window
         Content = BuildContent();
         Loaded += (_, _) =>
         {
-            _start.Focus();
-            _start.SelectAll();
+            UpdateSummary();
+            _selection.Focus();
+            _selection.SelectAll();
         };
+        _selection.TextChanged += (_, _) => UpdateSummary();
     }
 
     private static TextBox CreateRangeTextBox(string value) => new()
     {
         Text = value,
-        Height = 38,
+        Height = 118,
         Padding = new Thickness(10, 7, 10, 7),
         Background = new SolidColorBrush(Color.FromRgb(17, 20, 28)),
         Foreground = new SolidColorBrush(Color.FromRgb(242, 243, 247)),
         BorderBrush = new SolidColorBrush(Color.FromRgb(52, 57, 71)),
         BorderThickness = new Thickness(1),
         FontSize = 13,
-        VerticalContentAlignment = VerticalAlignment.Center
+        AcceptsReturn = true,
+        TextWrapping = TextWrapping.NoWrap,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        VerticalContentAlignment = VerticalAlignment.Top
     };
 
     private UIElement BuildContent()
@@ -118,7 +127,7 @@ internal sealed class TaskRangeDialog : Window
         var heading = new StackPanel();
         heading.Children.Add(new TextBlock
         {
-            Text = "The app downloads each 100-task ZIP needed for this range.",
+            Text = "Paste task numbers from a spreadsheet, one per row, or enter ranges such as 60-71. You can mix them too.",
             TextWrapping = TextWrapping.Wrap,
             FontSize = 13,
             Foreground = new SolidColorBrush(Color.FromRgb(211, 214, 223)),
@@ -126,13 +135,9 @@ internal sealed class TaskRangeDialog : Window
         });
         layout.Children.Add(heading);
 
-        var fields = new Grid { Margin = new Thickness(0, 0, 0, 2) };
-        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        fields.Children.Add(CreateLabeledField("START TASK", _start));
-        var endField = CreateLabeledField("END TASK", _end);
-        Grid.SetColumn(endField, 1);
-        fields.Children.Add(endField);
+        var fields = new StackPanel { Margin = new Thickness(0, 0, 0, 2) };
+        fields.Children.Add(CreateLabeledField("TASKS", _selection));
+        fields.Children.Add(_summary);
         Grid.SetRow(fields, 1);
         layout.Children.Add(fields);
 
@@ -152,7 +157,7 @@ internal sealed class TaskRangeDialog : Window
         buttons.Children.Add(cancelButton);
         var importButton = new Button
         {
-            Content = "Import range",
+            Content = "Import tasks",
             MinWidth = 112,
             Height = 36,
             IsDefault = true,
@@ -187,14 +192,73 @@ internal sealed class TaskRangeDialog : Window
 
     private void Accept()
     {
-        if (!int.TryParse(_start.Text, out var start) || !int.TryParse(_end.Text, out var end) || start < 1 || end < start)
+        if (!TryParseSelection(_selection.Text, out var tasks, out var error))
         {
-            MessageBox.Show(this, "Enter positive task numbers with the start less than or equal to the end.", "Invalid range",
+            MessageBox.Show(this, error, "Invalid task selection",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        StartTask = start;
-        EndTask = end;
+        SelectedTasks = tasks;
         DialogResult = true;
+    }
+
+    private void UpdateSummary()
+    {
+        if (!TryParseSelection(_selection.Text, out var tasks, out _))
+        {
+            _summary.Text = "Paste one positive task number per row, or enter ranges such as 60-71.";
+            _summary.Foreground = new SolidColorBrush(Color.FromRgb(224, 165, 104));
+            return;
+        }
+
+        var archives = tasks.Select(task => (task - 1) / 100 + 1).Distinct().Count();
+        _summary.Text = $"{tasks.Count:N0} task{(tasks.Count == 1 ? "" : "s")} selected · {archives} Dropbox archive{(archives == 1 ? "" : "s")} needed";
+        _summary.Foreground = new SolidColorBrush(Color.FromRgb(146, 153, 170));
+    }
+
+    private static bool TryParseSelection(string input, out IReadOnlyList<int> tasks, out string error)
+    {
+        var selected = new SortedSet<int>();
+        var parts = input.Split([',', '\r', '\n', '\t', ';'],
+            StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        foreach (var rawPart in parts)
+        {
+            var bounds = rawPart.Split('-', StringSplitOptions.TrimEntries);
+            if (bounds.Length is < 1 or > 2 || !int.TryParse(bounds[0], out var start) || start < 1)
+            {
+                tasks = [];
+                error = $"'{rawPart}' is not a valid task number or range. Use entries like 3 or 60-71.";
+                return false;
+            }
+
+            var rangeEnd = start;
+            if (bounds.Length == 2 && (!int.TryParse(bounds[1], out rangeEnd) || rangeEnd < start))
+            {
+                tasks = [];
+                error = $"'{rawPart}' is not a valid task number or range. Use entries like 3 or 60-71.";
+                return false;
+            }
+            if ((long)rangeEnd - start > 9999)
+            {
+                tasks = [];
+                error = "A single task range cannot contain more than 10,000 tasks.";
+                return false;
+            }
+            for (var task = start; ; task++)
+            {
+                selected.Add(task);
+                if (task == rangeEnd) break;
+            }
+        }
+
+        if (selected.Count == 0)
+        {
+            tasks = [];
+            error = "Enter at least one task number or range.";
+            return false;
+        }
+        tasks = selected.ToArray();
+        error = string.Empty;
+        return true;
     }
 }

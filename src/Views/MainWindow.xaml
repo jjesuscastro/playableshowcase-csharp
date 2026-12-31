@@ -57,7 +57,7 @@
         </MenuItem>
       </MenuItem>
       <MenuItem Header="_Dropbox">
-        <MenuItem Header="Import task range from Dropbox..." Click="ImportDropboxTaskRange_Click" />
+        <MenuItem Header="Import task HTMLs from Dropbox..." Click="ImportDropboxTaskRange_Click" />
         <Separator Style="{StaticResource AccentMenuSeparatorStyle}" />
         <MenuItem Header="Scan for Dropbox folders" Click="ScanDropboxFolders_Click" />
         <MenuItem x:Name="ConnectDropboxMenuItem" Header="Connect Dropbox..." Click="ConnectDropbox_Click" />

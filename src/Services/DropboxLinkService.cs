@@ -31,8 +31,8 @@ internal sealed class DropboxLinkService
 
     public bool IsConnected => File.Exists(RefreshTokenPath);
 
-    public async Task<IReadOnlyList<string>> DownloadAndExtractTaskHtmlsAsync(int batchStart, int requestedStart,
-        int requestedEnd, string destination, IProgress<double?>? progress = null,
+    public async Task<IReadOnlyList<string>> DownloadAndExtractTaskHtmlsAsync(int batchStart,
+        IReadOnlySet<int> requestedTasks, string destination, IProgress<double?>? progress = null,
         CancellationToken cancellationToken = default)
     {
         if (!File.Exists(RefreshTokenPath))
@@ -97,7 +97,7 @@ internal sealed class DropboxLinkService
                 }
                 progress?.Report(1);
             }
-            return ExtractTaskHtmls(zipPath, requestedStart, requestedEnd, destination);
+            return ExtractTaskHtmls(zipPath, requestedTasks, destination);
         }
         finally
         {
@@ -128,7 +128,7 @@ internal sealed class DropboxLinkService
         }
     }
 
-    private static IReadOnlyList<string> ExtractTaskHtmls(string zipPath, int requestedStart, int requestedEnd,
+    private static IReadOnlyList<string> ExtractTaskHtmls(string zipPath, IReadOnlySet<int> requestedTasks,
         string destination)
     {
         destination = Path.GetFullPath(destination);
@@ -144,7 +144,7 @@ internal sealed class DropboxLinkService
             if (!isHtml) continue;
             var taskNumberMatch = taskNumberPattern.Match(Path.GetFileNameWithoutExtension(entry.Name));
             if (!taskNumberMatch.Success || !int.TryParse(taskNumberMatch.Groups[1].Value, out var taskNumber) ||
-                taskNumber < requestedStart || taskNumber > requestedEnd) continue;
+                !requestedTasks.Contains(taskNumber)) continue;
 
             var target = Path.Combine(destination, Path.GetFileName(entry.FullName));
             entry.ExtractToFile(target, overwrite: true);

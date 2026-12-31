@@ -777,15 +777,15 @@ public partial class MainWindow : Window
         {
             var knownPaths = _checklist.Select(item => item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var imported = new List<HtmlChecklistItem>();
-            var firstBatch = ((dialog.StartTask - 1) / 100) * 100 + 1;
-            var lastBatch = ((dialog.EndTask - 1) / 100) * 100 + 1;
-            for (var batch = firstBatch; batch <= lastBatch; batch += 100)
+            var taskSet = dialog.SelectedTasks.ToHashSet();
+            var batches = dialog.SelectedTasks.Select(task => ((task - 1) / 100) * 100 + 1).Distinct().Order().ToArray();
+            foreach (var batch in batches)
             {
                 SetBusy($"Downloading Dropbox tasks {batch}-{batch + 99}...");
                 SetBusyProgress(null);
                 var progress = new Progress<double?>(SetBusyProgress);
                 var htmlPaths = await _dropboxLinkService.DownloadAndExtractTaskHtmlsAsync(
-                    batch, dialog.StartTask, dialog.EndTask, folderDialog.FolderName, progress);
+                    batch, taskSet, folderDialog.FolderName, progress);
                 foreach (var path in htmlPaths.Where(knownPaths.Add)) imported.Add(new HtmlChecklistItem(path));
             }
 
@@ -794,9 +794,9 @@ public partial class MainWindow : Window
             if (ChecklistList.SelectedItem is null && _checklist.Count > 0)
                 ChecklistList.SelectedItem = ChecklistList.Items[0];
             FooterLabel.Text = imported.Count == 0
-                ? "No new task HTMLs found in that range"
+                ? "No new task HTMLs found in that selection"
                 : $"Imported {imported.Count} task HTML{(imported.Count == 1 ? "" : "s")} from Dropbox";
-            ShowToast(imported.Count == 0 ? "No new HTMLs were found in that task range." : $"Added {imported.Count} task HTMLs to the showcase.");
+            ShowToast(imported.Count == 0 ? "No new HTMLs were found in that task selection." : $"Added {imported.Count} task HTMLs to the showcase.");
         }
         catch (Exception ex)
         {
@@ -1007,7 +1007,7 @@ public partial class MainWindow : Window
         {
             item?.SetDropboxSyncFailed();
             if (item is not null) MarkSessionChanged();
-            ShowToast("Video saved in Dropbox. Connect Dropbox from the Dropbox menu, then save again to copy its folder link.");
+            ShowToast("Video saved in Dropbox. Connect Dropbox from the Dropbox menu, then retry Dropbox sync to save its folder link.");
             return;
         }
 
@@ -1037,9 +1037,8 @@ public partial class MainWindow : Window
 
             item?.SetDropboxFolderLink(link);
             if (item is not null) MarkSessionChanged();
-            Clipboard.SetText(link);
-            FooterLabel.Text = "Dropbox containing-folder link copied to clipboard";
-            ShowToast("Dropbox folder link is ready and copied to the clipboard.");
+            FooterLabel.Text = "Dropbox folder link saved to the session";
+            ShowToast("Dropbox folder link is ready for Copy links or Copy selected.");
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex)
@@ -2589,6 +2588,7 @@ public partial class MainWindow : Window
             RecordButton.Content = "Record";
             RecordButton.Background = (System.Windows.Media.Brush)FindResource("AccentBrush");
             RecordButton.IsEnabled = true;
+            RotatePreviewButton.IsEnabled = _surface is not null;
             CancelRecordingButton.Visibility = Visibility.Collapsed;
             CancelRecordingButton.IsEnabled = true;
             RecordingTimerLabel.Visibility = Visibility.Collapsed;

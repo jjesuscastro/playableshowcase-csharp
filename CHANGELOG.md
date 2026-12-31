@@ -1,7 +1,9 @@
 # Changelog
 
-## v3.0.5 - 2026-12-31
+## v3.0.6 - 2026-12-31
 
+- Kept Dropbox folder links in the session for explicit copying and re-enabled preview rotation after discarding a recording.
+- Updated Dropbox HTML imports to accept spreadsheet-pasted task lists and ranges, with a selection summary and downloads limited to the required archives.
 - Added a preview orientation toggle for portrait and landscape recording, with a confirmation before switching to landscape.
 - Removed Picture in Picture and playback-speed options from the video controls.
 - Remembered the last destination folder used for Dropbox HTML imports.
